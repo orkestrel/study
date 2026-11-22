@@ -94,10 +94,10 @@
 	},
 	"dependencies": {
 		"@orkestrel/abort": "^0.0.20",
-		"@orkestrel/agent": "^0.0.48",
+		"@orkestrel/agent": "^0.0.49",
 		"@orkestrel/budget": "^0.0.21",
 		"@orkestrel/contract": "^0.0.27",
-		"@orkestrel/ollama": "^0.0.45",
+		"@orkestrel/ollama": "^0.0.46",
 		"@orkestrel/timeout": "^0.0.20",
 		"@orkestrel/tool": "^0.0.26"
 	},
