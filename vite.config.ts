@@ -329,6 +329,24 @@ export function guides(override?: UserConfig): UserConfig {
 	return mergeOverride(project, override)
 }
 
+// The laws this package states about its own real tree.
+// Standalone Node proof; reads the tree without a build, install, or service.
+export function tree(override?: UserConfig): UserConfig {
+	const project: UserConfig = {
+		resolve,
+		test: {
+			name: { label: 'tree', color: 'magenta' },
+			include: ['tests/tree.test.ts'],
+			setupFiles: ['./tests/setup.ts', './tests/setupServer.ts'],
+			pool: 'threads',
+			isolate: false,
+			environment: 'node',
+			browser: { enabled: false },
+		},
+	}
+	return mergeOverride(project, override)
+}
+
 export function distribution(override?: UserConfig): UserConfig {
 	const project: UserConfig = {
 		resolve,
@@ -341,22 +359,6 @@ export function distribution(override?: UserConfig): UserConfig {
 			hookTimeout: 120_000,
 			fileParallelism: false,
 			sequence: { groupOrder: 1 },
-		},
-	}
-	return mergeOverride(project, override)
-}
-
-export function tree(override?: UserConfig): UserConfig {
-	const project: UserConfig = {
-		resolve,
-		test: {
-			name: { label: 'tree', color: 'magenta' },
-			include: ['tests/tree.test.ts'],
-			setupFiles: ['./tests/setup.ts', './tests/setupServer.ts'],
-			pool: 'threads',
-			isolate: false,
-			environment: 'node',
-			browser: { enabled: false },
 		},
 	}
 	return mergeOverride(project, override)
@@ -398,8 +400,8 @@ export default defineConfig({
 			config,
 			setup,
 			guides,
-			distribution,
 			tree,
+			distribution,
 			probe,
 		],
 	},

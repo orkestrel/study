@@ -95,10 +95,10 @@
 	},
 	"dependencies": {
 		"@orkestrel/abort": "^0.0.21",
-		"@orkestrel/agent": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-agent-0.0.50.tgz",
+		"@orkestrel/agent": "^0.0.50",
 		"@orkestrel/budget": "^0.0.22",
 		"@orkestrel/contract": "^0.0.28",
-		"@orkestrel/ollama": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-ollama-0.0.47.tgz",
+		"@orkestrel/ollama": "^0.0.47",
 		"@orkestrel/timeout": "^0.0.21",
 		"@orkestrel/tool": "^0.0.27"
 	},
@@ -106,7 +106,7 @@
 		"@microsoft/api-extractor": "^7.60.2",
 		"@orkestrel/guide": "^0.0.35",
 		"@orkestrel/mcp": "^0.0.47",
-		"@orkestrel/probe": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-probe-0.0.34.tgz",
+		"@orkestrel/probe": "^0.0.34",
 		"@orkestrel/router": "^0.0.26",
 		"@orkestrel/scaffold": "^0.0.150",
 		"@orkestrel/server": "^0.0.32",
