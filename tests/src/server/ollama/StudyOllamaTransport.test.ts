@@ -68,6 +68,9 @@ import {
 	buildOllamaStrictRoles,
 	buildOllamaTransportOptions,
 	createOllamaContext,
+	mutateDispatchAxis,
+	mutateStrictRoleAxis,
+	prepareOpenAdmissionScenario,
 	createOllamaTransportFixture,
 	createOllamaDiskFixture,
 	createOllamaTransportProvider,
@@ -86,7 +89,7 @@ const encoder = new TextEncoder()
 
 describe('StudyOllamaTransport', () => {
 	it.each(STUDY_STOP_SWITCHES)(
-		'triage records declared admission and refuses changed requests, captured=%s',
+		'`triage` records declared admission and refuses changed requests, captured=%s',
 		async (captured) => {
 			const body = '{"model":"judge","state":"remember","questions":{}}'
 			const policy = { model: 'judge', tokens: 128 }
@@ -125,7 +128,7 @@ describe('StudyOllamaTransport', () => {
 						message: expect.stringContaining('declared model step'),
 					})
 					expect(result).toEqual(changed ? refused : '{"answers":{}}')
-					if (!changed) await fixture.transport.verify()
+					await (changed ? Promise.resolve() : fixture.transport.verify())
 					expect(
 						fixture.server.requests.filter((entry) => entry.path === '/v1/systemone'),
 					).toHaveLength(changed ? 0 : 1)
@@ -145,7 +148,7 @@ describe('StudyOllamaTransport', () => {
 			}
 		},
 	)
-	it('triage verifies its own pin in both metadata passes and refuses a changed digest', async () => {
+	it('`triage` verifies its own pin in both metadata passes and refuses a changed digest', async () => {
 		const models = {
 			...buildOllamaTransportOptions('http://127.0.0.1:1').models,
 			triage: { name: 'decision', digest: 'c'.repeat(64) },
@@ -179,7 +182,7 @@ describe('StudyOllamaTransport', () => {
 			await fixture.close()
 		}
 	})
-	it('triage reserves its token ceiling independently of generation context', async () => {
+	it('`triage` reserves its token ceiling independently of generation context', async () => {
 		const fixture = await createOllamaTransportFixture(
 			[{ path: '/v1/systemone', body: '{"answers":{}}' }],
 			{
@@ -202,7 +205,7 @@ describe('StudyOllamaTransport', () => {
 			await fixture.close()
 		}
 	})
-	it('triage retains exact request and reply bytes in strictly validated custody', async () => {
+	it('`triage` retains exact request and reply bytes in strictly validated custody', async () => {
 		const body = '{ "model":"judge", "state":"résumé 🦉", "questions":{} }'
 		const reply = '{\n "answers": {},\n "usage": {"input_tokens":12,"output_tokens":1}\n}'
 		const fixture = await createOpenOllamaRecordingFixture(
@@ -256,7 +259,7 @@ describe('StudyOllamaTransport', () => {
 		}
 	})
 	it.each(STUDY_TRIAGE_FAILURES)(
-		'triage refuses $name without a successful recording',
+		'`triage` refuses $name without a successful recording',
 		async (entry) => {
 			const fixture = await createOpenOllamaRecordingFixture(
 				[{ path: '/v1/systemone', body: entry.body, open: entry.open }],
@@ -295,7 +298,7 @@ describe('StudyOllamaTransport', () => {
 			}
 		},
 	)
-	it.each(STUDY_TRIAGE_USAGE)('triage preserves partial usage from $body', async (entry) => {
+	it.each(STUDY_TRIAGE_USAGE)('`triage` preserves partial usage from $body', async (entry) => {
 		const fixture = await createOllamaTransportFixture(
 			[{ path: '/v1/systemone', body: entry.body }],
 			{
@@ -326,7 +329,7 @@ describe('StudyOllamaTransport', () => {
 			await fixture.close()
 		}
 	})
-	it('triage refuses an unpinned policy and a wrong route before sending', async () => {
+	it('`triage` refuses an unpinned policy and a wrong route before sending', async () => {
 		expect(
 			() =>
 				new StudyOllamaTransport(
@@ -352,7 +355,7 @@ describe('StudyOllamaTransport', () => {
 			await fixture.close()
 		}
 	})
-	it('triage retains abort as a failure and never seals its partial response', async () => {
+	it('`triage` retains abort as a failure and never seals its partial response', async () => {
 		const fixture = await createOpenOllamaRecordingFixture(
 			[{ path: '/v1/systemone', body: '{"answers":', open: true }],
 			{
@@ -869,8 +872,9 @@ describe('StudyOllamaTransport', () => {
 			}
 		})
 
+		// O2
 		it.each(STUDY_OPEN_OVERLAPS)(
-			'O2 refuses overlapping %s before any model POST',
+			'refuses overlapping %s before any model POST',
 			async (overlap) => {
 				const fixture = await createOpenOllamaRecordingFixture()
 				const entered = createRecorder<[]>()
@@ -927,8 +931,9 @@ describe('StudyOllamaTransport', () => {
 			},
 		)
 
+		// O2
 		it.each(STUDY_OLLAMA_METADATA_FAILURES)(
-			'O2 refuses $name under open metadata bounds with no model POST',
+			'refuses $name under open metadata bounds with no model POST',
 			async ({ reply, metadata }) => {
 				const fixture = await createOpenOllamaRecordingFixture(
 					[reply],
@@ -950,7 +955,8 @@ describe('StudyOllamaTransport', () => {
 			},
 		)
 
-		it('O2 reserves open attempt and failure bytes before append or model POST', async () => {
+		// O2
+		it('reserves open attempt and failure bytes before append or model POST', async () => {
 			const scratch = createScratch()
 			const path = join(scratch.path, 'exchanges.jsonl')
 			const record = { bytes: 8192, calls: 8, duration: 15000 }
@@ -985,8 +991,9 @@ describe('StudyOllamaTransport', () => {
 			}
 		})
 
+		// O2
 		it.each(STUDY_OPEN_ADMISSION_CASES)(
-			'O2 refuses %s with no model POST for the refused request',
+			'refuses %s with no model POST for the refused request',
 			async (scenario) => {
 				const strict = scenario === 'truncate' || scenario === 'shift'
 				const fixture = await createOpenOllamaRecordingFixture(
@@ -1002,31 +1009,7 @@ describe('StudyOllamaTransport', () => {
 					},
 				)
 				try {
-					if (scenario !== 'before-preflight' && scenario !== 'preflight-goal')
-						await fixture.transport.verify()
-					if (scenario === 'after-postflight') await fixture.transport.verify()
-					if (scenario === 'outside-goal' || scenario === 'backward-goal') {
-						fixture.transport.clear()
-						fixture.transport.prepare({
-							goal: scenario === 'outside-goal' ? 'absent' : 'second',
-							context: fixture.goal.context,
-							checkpoint: undefined,
-						})
-					}
-					if (scenario === 'backward-goal') {
-						await (
-							await fixture.transport.fetch('agent', `${fixture.server.url}/api/chat`, {
-								method: 'POST',
-								body: STUDY_OLLAMA_CHAT_BODY,
-							})
-						).text()
-						fixture.transport.clear()
-						fixture.transport.prepare({
-							goal: 'first',
-							context: fixture.goal.context,
-							checkpoint: undefined,
-						})
-					}
+					await prepareOpenAdmissionScenario(fixture, scenario)
 					const baseline = fixture.server.requests.filter(
 						(row) => row.path === '/api/chat' || row.path === '/api/generate',
 					).length
@@ -1100,7 +1083,8 @@ describe('StudyOllamaTransport', () => {
 			},
 		)
 
-		it('O2 refuses exhausted model time before another append or model POST after settlement stalls', async () => {
+		// O2
+		it('refuses exhausted model time before another append or model POST after settlement stalls', async () => {
 			const fixture = await createOpenOllamaRecordingFixture(
 				[],
 				{},
@@ -1148,7 +1132,8 @@ describe('StudyOllamaTransport', () => {
 			}
 		})
 
-		it('O3 refuses the execution past record.calls before append while retaining prior charges', async () => {
+		// O3
+		it('refuses the execution past record.calls before append while retaining prior charges', async () => {
 			const fixture = await createOpenOllamaRecordingFixture(
 				[],
 				{},
@@ -1186,7 +1171,8 @@ describe('StudyOllamaTransport', () => {
 			}
 		})
 
-		it('O4 aborts a partial slow reply at record.duration with an attributed failure and retained charges', async () => {
+		// O4
+		it('aborts a partial slow reply at record.duration with an attributed failure and retained charges', async () => {
 			const fixture = await createOpenOllamaRecordingFixture(
 				[{ path: '/api/chat', body: STUDY_OLLAMA_PARTIAL_ROW, open: true }],
 				{},
@@ -2966,10 +2952,7 @@ describe('StudyOllamaTransport', () => {
 				const roles = buildOllamaStrictRoles()
 				const fixture = await createOllamaTransportFixture([], { roles })
 				try {
-					if (axis === 'strict flag') Reflect.set(roles.agent, 'strict', false)
-					else if (axis === 'model') Reflect.set(roles.agent, 'model', 'judge')
-					else if (axis === 'nested options') Reflect.set(roles.agent.options, 'num_predict', 1)
-					else Reflect.set(roles, 'agent', undefined)
+					mutateStrictRoleAxis(roles, axis)
 					const provider = createOllamaTransportProvider(fixture.transport, fixture.server.url)
 					await provider.generate(STUDY_AGENT_MESSAGES, new AbortController().signal).then(
 						() => undefined,
@@ -3064,24 +3047,7 @@ describe('StudyOllamaTransport', () => {
 					const init = { method: 'POST', body: STUDY_OLLAMA_CHAT_BODY, headers }
 					const dispatch = { id: 1, revision: 'f'.repeat(64) }
 					const promise = fixture.transport.fetch('agent', url, init, dispatch)
-					if (axis === 'path') url.pathname = '/outside'
-					else if (axis === 'origin') url.port = '1'
-					else if (axis === 'body')
-						Reflect.set(
-							init,
-							'body',
-							JSON.stringify({
-								model: 'judge',
-								stream: true,
-								think: false,
-								options: STUDY_OLLAMA_OPTIONS,
-							}),
-						)
-					else if (axis === 'headers') headers.set('x-study-owned', 'changed')
-					else {
-						Reflect.set(dispatch, 'id', 99)
-						Reflect.set(dispatch, 'revision', '0'.repeat(64))
-					}
+					mutateDispatchAxis(url, headers, init, dispatch, axis)
 					const response = await promise
 					await response.text()
 					expect(fixture.server.requests.map(({ path, body }) => ({ path, body }))).toEqual([

@@ -7,7 +7,7 @@ import { parseStudyJudgments, parseStudyRubric } from '../../../src/core/parsers
 
 describe('standing guard contract table', () => {
 	it.each(buildStudyContractCases())(
-		'$name: canonical admission, negative control, and restoration',
+		'`$name` checks canonical admission, negative control, and restoration',
 		(row) => {
 			expect(row.direction).toBe('is implies structural guard; domain semantics may refuse')
 			expect(row.project).toBeUndefined()
@@ -18,7 +18,7 @@ describe('standing guard contract table', () => {
 		},
 	)
 	it.each(buildStudyContractCases().filter((row) => row.restore !== undefined))(
-		'$name: restores an owned snapshot',
+		'`$name` restores an owned snapshot',
 		(row) => {
 			if (row.restore === undefined) throw new Error('Missing restoration')
 			const snapshot = row.restore(row.positive)
@@ -31,7 +31,7 @@ describe('standing guard contract table', () => {
 		buildStudyContractCases().filter(
 			(row) => !['digest', 'timestamp', 'labels'].includes(row.name),
 		),
-	)('$name: generated admissions retain counted semantic refusals', (row) => {
+	)('`$name` retains counted semantic refusals in generated admissions', (row) => {
 		const admissions = Array.from({ length: 100 }, (_, seed) => {
 			const value = row.wire.generate(seededRandom(seed))
 			return { admitted: row.wire.is(value), guarded: row.guard(value) }
@@ -42,7 +42,7 @@ describe('standing guard contract table', () => {
 	})
 	it.each(
 		buildStudyContractCases().filter((row) => ['digest', 'timestamp', 'labels'].includes(row.name)),
-	)('$name: generator explicitly refuses unsupported patterns', (row) => {
+	)('`$name` refuses unsupported patterns in its generator', (row) => {
 		const result = attempt(() => row.wire.generate(seededRandom(0)))
 		expect(result.success).toBe(false)
 	})

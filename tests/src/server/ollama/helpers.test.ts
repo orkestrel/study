@@ -43,92 +43,101 @@ import {
 	buildStudyExchangeHistory,
 } from '../../../setupServer.js'
 
-it('projects the triage pin and admits only its System One request policy', () => {
-	const provider = {
-		...STUDY_OLLAMA_PROVIDER,
-		triage: 'decision',
-		digest: { ...STUDY_OLLAMA_PROVIDER.digest, triage: 'c'.repeat(64) },
-	}
-	expect(buildStudyOllamaModels(provider).triage).toEqual({
-		name: 'decision',
-		digest: 'c'.repeat(64),
+describe('study Ollama triage and replay difference helpers', () => {
+	it('projects the triage pin and admits only its System One request policy', () => {
+		const provider = {
+			...STUDY_OLLAMA_PROVIDER,
+			triage: 'decision',
+			digest: { ...STUDY_OLLAMA_PROVIDER.digest, triage: 'c'.repeat(64) },
+		}
+		expect(buildStudyOllamaModels(provider).triage).toEqual({
+			name: 'decision',
+			digest: 'c'.repeat(64),
+		})
+		const options = buildOllamaTransportOptions(STUDY_OLLAMA_ORIGIN, {
+			roles: { triage: { model: 'judge', tokens: 128 } },
+		})
+		const request = readStudyOllamaRequest(
+			options,
+			'triage',
+			new URL('/v1/systemone', options.url),
+			{
+				method: 'POST',
+				body: '{"model":"judge","state":"decide","questions":{}}',
+			},
+		)
+		expect(request).toMatchObject({
+			role: 'triage',
+			model: 'judge',
+			path: '/v1/systemone',
+			tokens: 128,
+			options: {},
+		})
+		expect(() =>
+			readStudyOllamaRequest(options, 'triage', new URL('/v1/systemone', options.url), {
+				method: 'POST',
+				body: '{"model":"other","state":"decide","questions":{}}',
+			}),
+		).toThrow('declared model')
+		expect(() =>
+			readStudyOllamaRequest(options, 'triage', new URL('/v1/systemone', options.url), {
+				method: 'POST',
+				body: '{"model":"judge","state":"decide","questions":{},"stream":false}',
+			}),
+		).toThrow('declared model')
+		expect(() =>
+			validateStudyOllamaRoles({ triage: { model: 'judge', tokens: 0 } }, options.models),
+		).toThrow('positive safe token ceiling')
 	})
-	const options = buildOllamaTransportOptions(STUDY_OLLAMA_ORIGIN, {
-		roles: { triage: { model: 'judge', tokens: 128 } },
-	})
-	const request = readStudyOllamaRequest(options, 'triage', new URL('/v1/systemone', options.url), {
-		method: 'POST',
-		body: '{"model":"judge","state":"decide","questions":{}}',
-	})
-	expect(request).toMatchObject({
-		role: 'triage',
-		model: 'judge',
-		path: '/v1/systemone',
-		tokens: 128,
-		options: {},
-	})
-	expect(() =>
-		readStudyOllamaRequest(options, 'triage', new URL('/v1/systemone', options.url), {
-			method: 'POST',
-			body: '{"model":"other","state":"decide","questions":{}}',
-		}),
-	).toThrow('declared model')
-	expect(() =>
-		readStudyOllamaRequest(options, 'triage', new URL('/v1/systemone', options.url), {
-			method: 'POST',
-			body: '{"model":"judge","state":"decide","questions":{},"stream":false}',
-		}),
-	).toThrow('declared model')
-	expect(() =>
-		validateStudyOllamaRoles({ triage: { model: 'judge', tokens: 0 } }, options.models),
-	).toThrow('positive safe token ceiling')
-})
 
-it('describes the first replay member and retains byte details with a maximum-length goal', () => {
-	const expected = {
-		...requireValue(buildStudyExchangeHistory().exchanges[3]?.attempt),
-		goal: 'g'.repeat(128),
-	}
-	const body = Buffer.from(expected.body, 'base64')
-	const request = {
-		ordinal: expected.ordinal,
-		path: expected.path,
-		method: expected.method,
-		role: expected.role,
-		body,
-	}
-	expect(describeStudyReplayDifference(expected, request)).toBeUndefined()
-	const changed = Buffer.from(body.toString().replace('remember', 'Remember'))
-	const reason = requireValue(
-		describeStudyReplayDifference(expected, { ...request, body: changed }),
-	)
-	expect(reason.length).toBeLessThanOrEqual(256)
-	expect(reason).toContain(`goal=${expected.goal}`)
-	expect(reason).toContain(
-		`member=body offset=${body.indexOf('remember')} sizes=${body.length}/${changed.length}`,
-	)
-	expect(
-		describeStudyReplayDifference(expected, {
-			...request,
-			path: '/api/version',
-			method: 'GET',
-			role: 'metadata',
-			body: changed,
-		}),
-	).toContain('member=path')
-	expect(
-		describeStudyReplayDifference(expected, {
-			...request,
-			method: 'GET',
-			role: 'metadata',
-			body: changed,
-		}),
-	).toContain('member=method')
-	expect(
-		describeStudyReplayDifference(expected, { ...request, role: 'judge', body: changed }),
-	).toContain('member=role')
-	expect(describeStudyReplayDifference(undefined, request)).toContain(`ordinal=${expected.ordinal}`)
-	expect(describeStudyReplayDifference(undefined, request)).toContain('member=none')
+	it('describes the first replay member and retains byte details with a maximum-length goal', () => {
+		const expected = {
+			...requireValue(buildStudyExchangeHistory().exchanges[3]?.attempt),
+			goal: 'g'.repeat(128),
+		}
+		const body = Buffer.from(expected.body, 'base64')
+		const request = {
+			ordinal: expected.ordinal,
+			path: expected.path,
+			method: expected.method,
+			role: expected.role,
+			body,
+		}
+		expect(describeStudyReplayDifference(expected, request)).toBeUndefined()
+		const changed = Buffer.from(body.toString().replace('remember', 'Remember'))
+		const reason = requireValue(
+			describeStudyReplayDifference(expected, { ...request, body: changed }),
+		)
+		expect(reason.length).toBeLessThanOrEqual(256)
+		expect(reason).toContain(`goal=${expected.goal}`)
+		expect(reason).toContain(
+			`member=body offset=${body.indexOf('remember')} sizes=${body.length}/${changed.length}`,
+		)
+		expect(
+			describeStudyReplayDifference(expected, {
+				...request,
+				path: '/api/version',
+				method: 'GET',
+				role: 'metadata',
+				body: changed,
+			}),
+		).toContain('member=path')
+		expect(
+			describeStudyReplayDifference(expected, {
+				...request,
+				method: 'GET',
+				role: 'metadata',
+				body: changed,
+			}),
+		).toContain('member=method')
+		expect(
+			describeStudyReplayDifference(expected, { ...request, role: 'judge', body: changed }),
+		).toContain('member=role')
+		expect(describeStudyReplayDifference(undefined, request)).toContain(
+			`ordinal=${expected.ordinal}`,
+		)
+		expect(describeStudyReplayDifference(undefined, request)).toContain('member=none')
+	})
 })
 
 const options = buildOllamaTransportOptions(STUDY_OLLAMA_ORIGIN)

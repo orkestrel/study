@@ -71,7 +71,8 @@ describe('StudyProcessDriver', () => {
 		}
 	})
 
-	it('F2 refuses a profile-mismatched declaration before parent preparation', async () => {
+	// F2
+	it('refuses a profile-mismatched declaration before parent preparation', async () => {
 		const scratch = createScratch()
 		const prepared = createRecorder<readonly []>()
 		try {

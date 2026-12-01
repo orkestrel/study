@@ -39,7 +39,7 @@ const options = STUDY_AGENT_OPTIONS
 
 describe('StudyAgentObserver', () => {
 	it.each(['generate', 'stream'] as const)(
-		'%s delegates once, records before the wire, and sends the bytes an unobserved provider sends',
+		'`%s` delegates once, records before the wire, and sends the bytes an unobserved provider sends',
 		async (mode) => {
 			const body =
 				mode === 'generate'
@@ -144,7 +144,7 @@ describe('StudyAgentObserver', () => {
 	})
 
 	it.each(['generate', 'stream'] as const)(
-		'%s returns a prompt that misses the projection upward exactly as the real provider does',
+		'`%s` returns a prompt that misses the projection upward exactly as the real provider does',
 		async (mode) => {
 			for (const row of STUDY_AGENT_MISSES) {
 				const body = mode === 'generate' ? buildOllamaRow(row) : buildOllamaStream(['Re'], row)
@@ -169,7 +169,7 @@ describe('StudyAgentObserver', () => {
 	)
 
 	it.each(['generate', 'stream'] as const)(
-		'%s refuses every unusable return with the exact attributable error only under the enforced policy',
+		'`%s` refuses every unusable return with the exact attributable error only under the enforced policy',
 		async (mode) => {
 			for (const { name, row } of STUDY_AGENT_REFUSALS) {
 				const body = mode === 'generate' ? buildOllamaRow(row) : buildOllamaStream(['Re'], row)

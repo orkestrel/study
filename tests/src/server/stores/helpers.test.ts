@@ -80,7 +80,8 @@ import {
 } from '../../../../src/server/stores/helpers.js'
 
 describe('study custody helpers', () => {
-	it('RP2 finds unmatched requests after a completed history without revalidating caller-owned rows', () => {
+	// RP2
+	it('finds unmatched requests after a completed history without revalidating caller-owned rows', () => {
 		const history = buildStudyExchangeHistory()
 		const rows = buildStudyExchangeRows()
 		const last = history.exchanges.at(-1)?.attempt
@@ -548,7 +549,7 @@ describe('readStudyHandle', () => {
 })
 
 describe('readStudyProgress', () => {
-	it('partial line: reads every complete row of an interrupted result and skips the unfinished row', async () => {
+	it('`partial` reads every complete row of an interrupted result and skips the unfinished row', async () => {
 		const scratch = createScratch()
 		try {
 			const manifest = buildCustodyManifest()
@@ -618,7 +619,7 @@ describe('readStudyProgress', () => {
 		}
 	})
 
-	it('sealed ended: reads a sealed result whose attempts carry a failure', async () => {
+	it('`sealed` reads a sealed result whose attempts carry a failure', async () => {
 		const scratch = createScratch()
 		try {
 			const directory = join(scratch.path, 'result')
@@ -659,7 +660,7 @@ describe('readStudyProgress', () => {
 		}
 	})
 
-	it('live append: reads only complete rows while another process appends without syncing', async () => {
+	it('`live` reads only complete rows while another process appends without syncing', async () => {
 		const scratch = createScratch()
 		const server = createServer()
 		try {
@@ -728,7 +729,7 @@ describe('readStudyProgress', () => {
 		}
 	})
 
-	it('usage: tallies each role over hand-counted wire rows and replays up to the ancestor prefix', async () => {
+	it('`usage` tallies each role over hand-counted wire rows and replays up to the ancestor prefix', async () => {
 		const scratch = createScratch()
 		try {
 			const base = buildCustodyManifest()
@@ -899,7 +900,7 @@ describe('readStudyProgress', () => {
 		}
 	})
 
-	it('terminal: an absent attempt or an unfinished part runs, and an empty or corrupt one refuses custody naming its trial', async () => {
+	it('`terminal` treats an absent attempt or unfinished part as running, and refuses an empty or corrupt one naming its trial', async () => {
 		const scratch = createScratch()
 		try {
 			const manifest = buildCustodyManifest()
@@ -936,7 +937,7 @@ describe('readStudyProgress', () => {
 		}
 	})
 
-	it('sidecar: an absent or unfinished declaration replays nothing, and a corrupt one refuses custody', async () => {
+	it('`sidecar` replays nothing for an absent or unfinished declaration, and refuses a corrupt one', async () => {
 		const scratch = createScratch()
 		try {
 			const base = buildCustodyManifest()
@@ -967,7 +968,7 @@ describe('readStudyProgress', () => {
 		}
 	})
 
-	it('from: lists from the named goal onward, else each trial last goal, and refuses an unknown goal', async () => {
+	it('`from` lists from the named goal onward, else each trial last goal, and refuses an unknown goal', async () => {
 		const scratch = createScratch()
 		try {
 			const manifest = buildCustodyManifest()
@@ -1047,7 +1048,7 @@ describe('readStudyProgress', () => {
 		}
 	})
 
-	it('project: hands each listed goal exactly its rows and keeps each reading by position', async () => {
+	it('`project` hands each listed goal exactly its rows and keeps each reading by position', async () => {
 		const scratch = createScratch()
 		try {
 			const manifest = buildCustodyManifest()
@@ -1099,7 +1100,7 @@ describe('readStudyProgress', () => {
 		}
 	})
 
-	it('frame batches: splits listed goals whose rows exceed one frame into requests within it', async () => {
+	it('`frame` splits listed goals whose rows exceed one frame into requests within it', async () => {
 		const scratch = createScratch()
 		try {
 			const goals = ['goal-1', 'goal-2', 'goal-3']
@@ -1150,7 +1151,8 @@ describe('readStudyProgress', () => {
 		}
 	})
 
-	it('77 goals: reads every goal of a generated observed result from its first goal', async () => {
+	// 77 goals
+	it('reads every goal of a generated observed result from its first goal', async () => {
 		const scratch = createScratch()
 		try {
 			const scale = STUDY_PROGRESS_SCALE
@@ -1204,7 +1206,8 @@ describe('readStudyProgress', () => {
 	})
 })
 describe('strict exchange rows', () => {
-	it('O5 reads the independent complete open journal control', () => {
+	// O5
+	it('reads the independent complete open journal control', () => {
 		const rows = buildOpenStudyExchangeRows()
 		expect(exchangeStores.readStudyExchangeRows(mutateStudyExchangeRows(rows, 'complete'))).toEqual(
 			rows,
@@ -1214,7 +1217,8 @@ describe('strict exchange rows', () => {
 		STUDY_OPEN_EXCHANGE_MUTATIONS.filter(
 			(mutation) => mutation !== 'goals' && mutation !== 'record',
 		),
-	)('O5 refuses %s open rows', (mutation) => {
+		// O5
+	)('refuses %s open rows', (mutation) => {
 		expect(() =>
 			exchangeStores.readStudyExchangeRows(
 				mutateStudyExchangeRows(buildOpenStudyExchangeRows(), mutation),
@@ -1398,7 +1402,7 @@ describe('validateStudyExchangeRows', () => {
 })
 
 describe('readStudyProgressAttempt and readStudyProgressPrefix', () => {
-	it('read an absent record as running and no declaration', async () => {
+	it('reads an absent record as running and no declaration', async () => {
 		const scratch = createScratch()
 		try {
 			const manifest = buildCustodyManifest()

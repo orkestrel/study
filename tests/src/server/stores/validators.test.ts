@@ -334,22 +334,23 @@ describe('custody validators', () => {
 			isStudyCustodySeal({ version: 1, result: 'execution', id: 'b'.repeat(64), files: [file] }),
 		).toBe(false)
 	})
-})
-
-it('admits legacy failures and capacity or deadline stops while refusing foreign keys and causes', () => {
-	const stop = buildStudyStop()
-	for (const cause of STUDY_STOP_CAUSES)
-		expect(isStudyCustodyFailure({ cause, message: 'Capped', stop })).toBe(true)
-	expect(isStudyCustodyFailure({ cause: 'capacity', message: 'Capped', role: 'judge' })).toBe(true)
-	expect(isStudyCustodyFailure({ cause: 'capacity', message: 'Capped', stop, extra: true })).toBe(
-		false,
-	)
-	for (const cause of STUDY_OTHER_CAUSES)
-		expect(isStudyCustodyFailure({ cause, message: 'Capped', stop })).toBe(false)
-	for (const invalid of STUDY_INVALID_STOPS)
-		expect(isStudyCustodyFailure({ cause: 'capacity', message: 'Capped', stop: invalid })).toBe(
+	it('admits legacy failures and capacity or deadline stops while refusing foreign keys and causes', () => {
+		const stop = buildStudyStop()
+		for (const cause of STUDY_STOP_CAUSES)
+			expect(isStudyCustodyFailure({ cause, message: 'Capped', stop })).toBe(true)
+		expect(isStudyCustodyFailure({ cause: 'capacity', message: 'Capped', role: 'judge' })).toBe(
+			true,
+		)
+		expect(isStudyCustodyFailure({ cause: 'capacity', message: 'Capped', stop, extra: true })).toBe(
 			false,
 		)
+		for (const cause of STUDY_OTHER_CAUSES)
+			expect(isStudyCustodyFailure({ cause, message: 'Capped', stop })).toBe(false)
+		for (const invalid of STUDY_INVALID_STOPS)
+			expect(isStudyCustodyFailure({ cause: 'capacity', message: 'Capped', stop: invalid })).toBe(
+				false,
+			)
+	})
 })
 
 describe('custody selection', () => {

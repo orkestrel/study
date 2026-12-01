@@ -246,7 +246,7 @@ describe('createStudyLabelPool', () => {
 describe('createStudyLabelSheet', () => {
 	const options = { created: STUDY_LABEL_CREATED, version: 'fixture' }
 
-	it('round trips each row to its own source pair through the packet translation', async () => {
+	it('maps each row back to its own source pair through the packet translation', async () => {
 		const scratch = createScratch()
 		try {
 			const fixture = await createStudyLabelFixture(scratch)

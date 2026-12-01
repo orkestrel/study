@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/study",
-	"version": "0.0.30",
+	"version": "0.0.31",
 	"description": "Runs declared comparative studies with admitted requests, sealed execution custody, and independent grading. Part of the @orkestrel line.",
 	"keywords": [
 		"agent",
@@ -72,7 +72,7 @@
 		"check:src:core": "tsc --noEmit -p configs/src/tsconfig.core.json",
 		"check:src:server": "tsc --noEmit -p configs/src/tsconfig.server.json",
 		"check:src:bin": "tsc --noEmit -p configs/src/tsconfig.bin.json",
-		"test": "npm run test:src && npm run test:policy && npm run test:config && npm run test:setup && npm run test:guides",
+		"test": "npm run test:src && npm run test:policy && npm run test:config && npm run test:setup && npm run test:guides && npm run test:tree",
 		"test:src": "vitest run --config vite.config.ts --no-cache --reporter=dot --project src:core --project src:server --project src:bin",
 		"test:src:core": "vitest run --config vite.config.ts --no-cache --reporter=dot --project src:core",
 		"test:src:server": "vitest run --config vite.config.ts --no-cache --reporter=dot --project src:server",
@@ -84,6 +84,7 @@
 		"test:distribution": "vitest run --config vite.config.ts --no-cache --reporter=dot --project distribution",
 		"test:setup": "vitest run --config vite.config.ts --no-cache --reporter=dot --project setup",
 		"test:guides": "node --experimental-strip-types tests/guides.test.ts",
+		"test:tree": "vitest run --config vite.config.ts --no-cache --reporter=dot --project tree",
 		"build": "npm run clean && npm run build:src",
 		"build:src": "npm run build:src:core && npm run build:src:server && npm run build:src:bin",
 		"build:src:core": "vite build --config configs/src/vite.core.config.ts && npm run copy dist/src/core/index.d.ts dist/src/core/index.d.cts",
@@ -93,29 +94,29 @@
 		"prepublishOnly": "npm run format:check && npm run lint:check && npm run check && npm run build && npm test && npm run test:distribution -- --mode release"
 	},
 	"dependencies": {
-		"@orkestrel/abort": "^0.0.20",
-		"@orkestrel/agent": "^0.0.49",
-		"@orkestrel/budget": "^0.0.21",
-		"@orkestrel/contract": "^0.0.27",
-		"@orkestrel/ollama": "^0.0.46",
-		"@orkestrel/timeout": "^0.0.20",
-		"@orkestrel/tool": "^0.0.26"
+		"@orkestrel/abort": "^0.0.21",
+		"@orkestrel/agent": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-agent-0.0.50.tgz",
+		"@orkestrel/budget": "^0.0.22",
+		"@orkestrel/contract": "^0.0.28",
+		"@orkestrel/ollama": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-ollama-0.0.47.tgz",
+		"@orkestrel/timeout": "^0.0.21",
+		"@orkestrel/tool": "^0.0.27"
 	},
 	"devDependencies": {
-		"@microsoft/api-extractor": "^7.60.1",
-		"@orkestrel/guide": "^0.0.34",
-		"@orkestrel/mcp": "^0.0.46",
-		"@orkestrel/probe": "^0.0.33",
-		"@orkestrel/router": "^0.0.25",
-		"@orkestrel/scaffold": "^0.0.145",
-		"@orkestrel/server": "^0.0.31",
-		"@orkestrel/test": "^0.0.45",
-		"@types/node": "^24.19.2",
-		"oxfmt": "^0.79.0",
-		"oxlint": "^1.94.0",
+		"@microsoft/api-extractor": "^7.60.2",
+		"@orkestrel/guide": "^0.0.35",
+		"@orkestrel/mcp": "^0.0.47",
+		"@orkestrel/probe": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-probe-0.0.34.tgz",
+		"@orkestrel/router": "^0.0.26",
+		"@orkestrel/scaffold": "^0.0.150",
+		"@orkestrel/server": "^0.0.32",
+		"@orkestrel/test": "^0.0.47",
+		"@types/node": "^24.19.4",
+		"oxfmt": "^0.81.0",
+		"oxlint": "^1.96.0",
 		"typescript": "^7.0.2",
-		"vite": "^8.3.8",
-		"vitest": "^5.1.1"
+		"vite": "^8.4.0",
+		"vitest": "^5.1.2"
 	},
 	"devEngines": {
 		"packageManager": {

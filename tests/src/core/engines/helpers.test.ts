@@ -145,7 +145,7 @@ describe('study engine error attribution', () => {
 		expect(readStudyFailure(copy.create('CONFIG', 'Missing arm')).cause).toBe('infrastructure')
 	})
 
-	it('does not trust a lookalike that is not a study error', () => {
+	it('rejects a lookalike that is not a study error', () => {
 		const lookalike = Object.assign(new Error('Claims capacity'), {
 			name: 'StudyError',
 			code: 'CAPACITY',

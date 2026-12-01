@@ -89,7 +89,7 @@ describe('built study executable', () => {
 			const scratch = createStudyConsumer()
 			const install = new StudyInstall({ root: scratch.path, entry })
 			try {
-				if (removed !== undefined) scratch.remove(removed)
+				for (const target of removed === undefined ? [] : [removed]) scratch.remove(target)
 				const refusal = await install.execute(tokens)
 				expect(refusal.code).toBe(64)
 				expect(refusal.stdout + refusal.stderr).toBe(
@@ -670,7 +670,7 @@ try { parseStudyArguments([]) } catch (error) {
 			})
 		}, 60000)
 
-		it('frame batches: reads every goal of a result whose rows exceed one frame', async () => {
+		it('`frame` reads every goal of a result whose rows exceed one frame', async () => {
 			const entry = await compiled.promise
 			const install = new StudyInstall({ root: consumer.path, entry })
 			const { path, source } = await executed.promise
@@ -767,7 +767,7 @@ try { parseStudyArguments([]) } catch (error) {
 			})
 		}, 60000)
 
-		it('frame evidence: grades a result whose evidence exceeds one frame with the judgments of a small result', async () => {
+		it('`frame` grades a result whose evidence exceeds one frame with the judgments of a small result', async () => {
 			const entry = await compiled.promise
 			const install = new StudyInstall({ root: consumer.path, entry })
 			const { small, large } = await retained.promise
@@ -810,7 +810,7 @@ try { parseStudyArguments([]) } catch (error) {
 			expect(larger).toEqual(smaller)
 		}, 60000)
 
-		it('frame evidence: refuses evidence changed after its seal was verified, in the grading child, as custody', async () => {
+		it('`frame` refuses evidence changed after its seal was verified, in the grading child, as custody', async () => {
 			const entry = await compiled.promise
 			const { tampered } = await retained.promise
 			const keys = parseJSON(tampered.manifest.host.roots ?? '')

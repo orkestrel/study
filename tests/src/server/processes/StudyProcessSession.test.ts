@@ -21,7 +21,8 @@ import {
 import { buildCustodyManifest, buildStudyManifest, buildStudyProfile } from '../../../setupStudy.js'
 
 describe('StudyProcessSession', () => {
-	it('F2 refuses a profile-mismatched declaration before opening a worker', async () => {
+	// F2
+	it('refuses a profile-mismatched declaration before opening a worker', async () => {
 		const scratch = createScratch()
 		const options = buildStudyRecordedSessionOptions(
 			scratch,

@@ -5,7 +5,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { StudySeries } from '../../../../src/core/engines/index.js'
-import { encodeStudyJSON, hashStudyBytes } from '../../../../src/server/helpers.js'
+import { hashStudyBytes } from '../../../../src/server/helpers.js'
 import { STUDY_ATTEMPT_PART } from '../../../../src/server/stores/constants.js'
 import { readStudyExchanges, readStudyResult } from '../../../../src/server/stores/helpers.js'
 import { StudyEvidenceSink } from '../../../../src/server/stores/StudyEvidenceSink.js'
@@ -23,12 +23,16 @@ import {
 	STUDY_EXCHANGE_MUTATIONS,
 	STUDY_OPEN_EXCHANGE_MUTATIONS,
 } from '../../../setupStudy.js'
-import { retainStudyExchangeFixture, retainStudyFixture } from '../../../setupServer.js'
+import {
+	applyStudyCustodyMutation,
+	retainStudyExchangeFixture,
+	retainStudyFixture,
+} from '../../../setupServer.js'
 
 describe('StudyResultStore', () => {
-	// Contended runs read at most 3756 ms; 40000 holds 10x that.
+	// O5; contended runs read at most 3756 ms; 40000 holds 10x that.
 	it.each(STUDY_OPEN_EXCHANGE_MUTATIONS)(
-		'O5 refuses sealing %s open sidecars under the manifest and evidence join',
+		'refuses sealing %s open sidecars under the manifest and evidence join',
 		async (mutation) => {
 			const scratch = createScratch()
 			try {
@@ -47,8 +51,8 @@ describe('StudyResultStore', () => {
 		},
 		40000,
 	)
-	// Contended runs read at most 4478 ms; 45000 holds 10x that.
-	it('O5 seals the complete independent open sidecar control', async () => {
+	// O5; contended runs read at most 4478 ms; 45000 holds 10x that.
+	it('seals the complete independent open sidecar control', async () => {
 		const scratch = createScratch()
 		try {
 			const fixture = await retainStudyExchangeFixture(
@@ -137,11 +141,11 @@ describe('StudyResultStore', () => {
 			const start = results.start(copy)
 			copy.id = 'mutated'
 			const first = await start
-			if (first instanceof StudyEvidenceSink) sinks.push(first)
+			for (const entry of first instanceof StudyEvidenceSink ? [first] : []) sinks.push(entry)
 			await results.finish(buildCustodyAttempt(manifest, original))
 			for (const trial of manifest.schedule.slice(1)) {
 				const sink = await results.start(trial)
-				if (sink instanceof StudyEvidenceSink) sinks.push(sink)
+				for (const entry of sink instanceof StudyEvidenceSink ? [sink] : []) sinks.push(entry)
 				await results.finish(buildCustodyAttempt(manifest, trial))
 			}
 			await results.seal()
@@ -601,7 +605,7 @@ describe('StudyResultStore', () => {
 			const results = new StudyResultStore({ directory: join(scratch.path, 'result'), manifest })
 			await results.create()
 			const sink = await results.start(trial)
-			if (sink instanceof StudyEvidenceSink) sinks.push(sink)
+			for (const entry of sink instanceof StudyEvidenceSink ? [sink] : []) sinks.push(entry)
 			const attempt = buildCustodyAttempt(manifest, trial)
 			await expect(
 				results.finish({
@@ -647,23 +651,7 @@ describe('StudyResultStore', () => {
 				const result = await retainStudyFixture(join(scratch.path, 'result'))
 				const trial = result.manifest.schedule[0]
 				if (trial === undefined) throw new Error('Missing trial')
-				const attempt = join(result.directory, 'execution', 'trials', trial.id, 'attempt.json')
-				if (mutation === 'tampered') await appendFile(attempt, ' ')
-				if (mutation === 'missing') await rm(attempt)
-				if (mutation === 'extra')
-					await writeFile(join(result.directory, 'execution', 'foreign.json'), '{}')
-				if (mutation === 'extra-directory')
-					await mkdir(join(result.directory, 'execution', 'foreign'))
-				if (mutation === 'wrong-horizon')
-					await writeFile(
-						attempt,
-						encodeStudyJSON({ ...buildCustodyAttempt(result.manifest, trial), observations: [] }),
-					)
-				if (mutation === 'partial-evidence')
-					await appendFile(
-						join(result.directory, 'execution', 'trials', trial.id, 'evidence.jsonl'),
-						'{',
-					)
+				await applyStudyCustodyMutation(result, trial, mutation)
 				await expect(readStudyResult(result.directory)).rejects.toMatchObject({ code: 'CUSTODY' })
 			} finally {
 				scratch.destroy()

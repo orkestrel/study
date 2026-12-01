@@ -66,8 +66,9 @@ describe('StudyTask', () => {
 		}
 	}, 40000)
 
-	it('enforces its deadline and the caller abort with child cleanup', async () => {
-		for (const mode of STUDY_TASK_STOPS) {
+	it.each(STUDY_TASK_STOPS)(
+		'enforces `%s` with child cleanup',
+		async (mode) => {
 			const scratch = createScratch()
 			const controller = new AbortController()
 			try {
@@ -79,7 +80,7 @@ describe('StudyTask', () => {
 					interval: 10,
 				})
 				const recorded = requireValue(readStudyPid(scratch, fixture.pid))
-				if (mode === 'abort') controller.abort('caller abort')
+				for (const reason of mode === 'abort' ? ['caller abort'] : []) controller.abort(reason)
 				const outcomes = await new StudyDeadline({
 					duration: mode === 'deadline' ? 10000 : 4000,
 					label: `direct StudyTask ${mode}`,
@@ -102,8 +103,9 @@ describe('StudyTask', () => {
 				await releaseStudyPid(readStudyPid(scratch, STUDY_TASK_PID))
 				scratch.destroy()
 			}
-		}
-	}, 30000)
+		},
+		30000,
+	)
 
 	it("keeps one concurrent execution's failure from another on the same task", async () => {
 		const scratch = createScratch()

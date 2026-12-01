@@ -25,7 +25,7 @@ import {
 } from '../../setupStudy.js'
 
 describe('study filled shapes in lockstep with their hand guards', () => {
-	it.each(STUDY_RUBRIC_LOCKSTEP)('rubric: $name', ({ value, accepted }) => {
+	it.each(STUDY_RUBRIC_LOCKSTEP)('`rubric` matches hand guard on $name', ({ value, accepted }) => {
 		expect(isStudyRubric(value)).toBe(accepted)
 		expect(studyRubricContract.is(value) && scanStudyRubricFaults(value).length === 0).toBe(
 			accepted,
@@ -33,15 +33,18 @@ describe('study filled shapes in lockstep with their hand guards', () => {
 		expect(captureError(() => parseStudyRubric(value)) === undefined).toBe(accepted)
 	})
 
-	it.each(STUDY_JUDGMENT_LOCKSTEP)('judgment: $name', ({ value, accepted }) => {
-		expect(isStudyJudgment(value)).toBe(accepted)
-		expect(
-			studyJudgmentContract.is(value) && scanStudyJudgmentFaults(value, 'value').length === 0,
-		).toBe(accepted)
-		expect(captureError(() => parseStudyJudgments([value])) === undefined).toBe(accepted)
-	})
+	it.each(STUDY_JUDGMENT_LOCKSTEP)(
+		'`judgment` matches hand guard on $name',
+		({ value, accepted }) => {
+			expect(isStudyJudgment(value)).toBe(accepted)
+			expect(
+				studyJudgmentContract.is(value) && scanStudyJudgmentFaults(value, 'value').length === 0,
+			).toBe(accepted)
+			expect(captureError(() => parseStudyJudgments([value])) === undefined).toBe(accepted)
+		},
+	)
 
-	it.each(STUDY_LABELS_LOCKSTEP)('labels: $name', ({ value, accepted }) => {
+	it.each(STUDY_LABELS_LOCKSTEP)('`labels` matches hand guard on $name', ({ value, accepted }) => {
 		expect(isStudyLabelSheet(value)).toBe(accepted)
 		expect(studyLabelSheetContract.is(value) && scanStudyLabelSheetFaults(value).length === 0).toBe(
 			accepted,
@@ -91,7 +94,7 @@ describe('study filled refusals name the field', () => {
 			},
 			'criteria.1.id: repeats one',
 		],
-	])('rubric %#', (value, path) => {
+	])('`rubric` refuses invalid input %#', (value, path) => {
 		expect(() => parseStudyRubric(value)).toThrow(
 			expect.objectContaining({ code: 'CONFIG', message: expect.stringContaining(path) }),
 		)

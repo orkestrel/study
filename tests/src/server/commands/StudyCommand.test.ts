@@ -2,6 +2,7 @@ import {
 	buildCustodyAssessment,
 	buildStudyWireRow,
 	createStudyScratch,
+	restoreStudyEnvironment,
 	retainStudyFixture,
 	STUDY_SOURCE_ROWS,
 } from '../../../setupServer.js'
@@ -67,7 +68,7 @@ import {
 } from '../../../setupServer.js'
 
 describe('recording and replay command handoff', () => {
-	it('triage seals open custody and replays prefix and keyed histories with progress attribution', async () => {
+	it('`triage` seals open custody and replays prefix and keyed histories with progress attribution', async () => {
 		const fixture = await createStudyReplayFixture(false, true)
 		const signal = new AbortController().signal
 		try {
@@ -235,8 +236,9 @@ describe('recording and replay command handoff', () => {
 			await fixture.close()
 		}
 	}, 240000)
+	// F1
 	it.each(STUDY_CONTINUATION_COMMANDS)(
-		'F1 %s refuses a continuation profile changed between its early comparison and executing preparation',
+		'`%s` refuses a continuation profile changed between its early comparison and executing preparation',
 		async (operation) => {
 			const library = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 			const subject = await buildStudyLibrary(
@@ -303,7 +305,8 @@ describe('recording and replay command handoff', () => {
 		120000,
 	)
 
-	it('CT2 refuses changed continuation declarations before daemon startup or worker opening and binds the ancestor seal', async () => {
+	// CT2
+	it('refuses changed continuation declarations before daemon startup or worker opening and binds the ancestor seal', async () => {
 		const library = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 		const subject = await buildStudyLibrary(
 			library,
@@ -444,8 +447,9 @@ describe('recording and replay command handoff', () => {
 		}
 	}, 240000)
 
+	// CT2
 	it.each(STUDY_CONTINUATION_DIVERGENCES)(
-		'CT2 retains an environment-driven %s prefix divergence with zero live model requests',
+		'retains an environment-driven %s prefix divergence with zero live model requests',
 		async (change) => {
 			const library = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 			const subject = await buildStudyLibrary(
@@ -506,15 +510,15 @@ describe('recording and replay command handoff', () => {
 				expect(divergence.expected?.stage).toBe(change === 'body' ? 'execution' : 'postflight')
 				expect((await readStudyResult(join(scratch.path, 'live'))).status).toBe('interrupted')
 			} finally {
-				if (previous === undefined) delete process.env.STUDY_EXTENSION_CHANGE
-				else process.env.STUDY_EXTENSION_CHANGE = previous
+				restoreStudyEnvironment('STUDY_EXTENSION_CHANGE', previous)
 				await fixture.close()
 				library.destroy()
 			}
 		},
 		120000,
 	)
-	it('RP1 replays a complete open recording offline with equal products and zero sends', async () => {
+	// RP1
+	it('replays a complete open recording offline with equal products and zero sends', async () => {
 		const fixture = await createStudyReplayFixture()
 		try {
 			const { command, recorded, history, scratch, result, server } = fixture
@@ -553,8 +557,9 @@ describe('recording and replay command handoff', () => {
 		}
 	}, 120000)
 
+	// RP2
 	it.each(STUDY_REPLAY_DIVERGENCE_CASES)(
-		'RP2 retains %s divergence at its recorded position with zero sends',
+		'retains %s divergence at its recorded position with zero sends',
 		async (change) => {
 			const fixture = await createStudyReplayFixture()
 			try {
@@ -676,7 +681,8 @@ describe('recording and replay command handoff', () => {
 		120000,
 	)
 
-	it('RP4 refuses invalid prefixes and seals with record calls beyond the metadata allowance and linked ancestry', async () => {
+	// RP4
+	it('refuses invalid prefixes and seals with record calls beyond the metadata allowance and linked ancestry', async () => {
 		const fixture = await createStudyReplayFixture()
 		try {
 			const { command, recorded, scratch, history, result, server } = fixture
@@ -817,7 +823,7 @@ describe('recording and replay command handoff', () => {
 		120000,
 	)
 
-	it('keyed: serves a listed role from a sealed recording and sends every other request live', async () => {
+	it('`keyed` serves a listed role from a sealed recording and sends every other request live', async () => {
 		const fixture = await createStudyReplayFixture()
 		const signal = new AbortController().signal
 		try {
@@ -893,7 +899,7 @@ describe('recording and replay command handoff', () => {
 		}
 	}, 240000)
 
-	it('keyed: offline serves a whole recording with no send and refuses a miss before send', async () => {
+	it('`keyed` serves a whole recording offline with no send and refuses a miss before send', async () => {
 		const fixture = await createStudyReplayFixture()
 		const signal = new AbortController().signal
 		try {
@@ -941,7 +947,7 @@ describe('recording and replay command handoff', () => {
 		}
 	}, 240000)
 
-	it('keyed: an offline replay of the capacity recording qualifies its quality twin, and a changed bound refuses', async () => {
+	it('`keyed` qualifies its quality twin from an offline capacity recording, and refuses a changed bound', async () => {
 		const fixture = await createStudyReplayFixture(false, false, true)
 		const signal = new AbortController().signal
 		try {
@@ -1000,7 +1006,7 @@ describe('recording and replay command handoff', () => {
 		}
 	}, 240000)
 
-	it('keyed: a tampered recorded row refuses custody before any send or result', async () => {
+	it('`keyed` refuses custody for a tampered recorded row before any send or result', async () => {
 		const fixture = await createStudyReplayFixture()
 		const signal = new AbortController().signal
 		try {
@@ -1063,7 +1069,7 @@ describe('recording and replay command handoff', () => {
 		}
 	}, 240000)
 
-	it('keyed: refuses a profile that declares no recording, before any result', async () => {
+	it('`keyed` refuses a profile that declares no recording, before any result', async () => {
 		const scratch = createStudyConsumer((consumer) =>
 			writeStudySelectionConsumer(consumer, ['small', 'large']),
 		)
@@ -1099,7 +1105,7 @@ describe('recording and replay command handoff', () => {
 		}
 	}, 240000)
 
-	it('keyed: an adapter that ignores an offline replay cannot complete as offline', async () => {
+	it('`keyed` refuses completion as offline when an adapter ignores an offline replay', async () => {
 		const fixture = await createStudyReplayFixture()
 		const signal = new AbortController().signal
 		try {
@@ -1196,7 +1202,8 @@ describe('recording and replay command handoff', () => {
 		}
 	}, 120000)
 
-	it('O1 seals unpredicted agent and judge bodies without a procedure and joins their ordinals', async () => {
+	// O1
+	it('seals unpredicted agent and judge bodies without a procedure and joins their ordinals', async () => {
 		const scratch = createStudyConsumer()
 		const library = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 		const server = await createOllamaFixture({
@@ -1528,7 +1535,7 @@ describe('recording and replay command handoff', () => {
 })
 
 describe('selection', () => {
-	it('selection: one trial of two', async () => {
+	it('`selection` selects one trial of two', async () => {
 		const scratch = createStudyConsumer((consumer) =>
 			writeStudySelectionConsumer(consumer, ['small', 'large']),
 		)
@@ -1592,7 +1599,7 @@ describe('selection', () => {
 		}
 	}, 240000)
 
-	it('selection: a goal range', async () => {
+	it('`selection` selects a goal range', async () => {
 		const scratch = createStudyConsumer((consumer) =>
 			writeStudySelectionConsumer(consumer, ['small', 'large']),
 		)
@@ -1666,7 +1673,7 @@ describe('selection', () => {
 		}
 	}, 240000)
 
-	it('selection: a seed from a sealed result', async () => {
+	it('`selection` applies a seed from a sealed result', async () => {
 		const scratch = createStudyConsumer((consumer) =>
 			writeStudySelectionConsumer(consumer, ['small', 'large']),
 		)
@@ -1721,7 +1728,7 @@ describe('selection', () => {
 		}
 	}, 240000)
 
-	it('selection: a seed on a one-trial schedule', async () => {
+	it('`selection` applies a seed on a one-trial schedule', async () => {
 		const scratch = createStudyConsumer((consumer) =>
 			writeStudySelectionConsumer(consumer, ['small']),
 		)
@@ -1750,7 +1757,7 @@ describe('selection', () => {
 		}
 	}, 240000)
 
-	it('selection: refusals before any request', async () => {
+	it('`selection` reports refusals before any request', async () => {
 		const scratch = createStudyConsumer((consumer) =>
 			writeStudySelectionConsumer(consumer, ['small', 'large']),
 		)
@@ -1794,7 +1801,7 @@ describe('selection', () => {
 		}
 	}, 240000)
 
-	it('selection: check binds the selection', async () => {
+	it('`selection` binds the selection in check', async () => {
 		const scratch = createStudyConsumer((consumer) =>
 			writeStudySelectionConsumer(consumer, ['small', 'large']),
 		)
@@ -1865,7 +1872,7 @@ describe('selection', () => {
 		}
 	}, 240000)
 
-	it('closure: a result executed under a closure reads through its own entry and refuses the live one', async () => {
+	it('`closure` reads through its own entry and refuses the live one', async () => {
 		const scratch = createStudyConsumer((consumer) =>
 			writeStudySelectionConsumer(consumer, ['small', 'large']),
 		)
@@ -1922,7 +1929,7 @@ describe('selection', () => {
 		}
 	}, 240000)
 
-	it('closure: a freeze lands inside a consumer root outside what it copies, and refuses a missing parent', async () => {
+	it('`closure` lands a freeze inside a consumer root outside what it copies, and refuses a missing parent', async () => {
 		const scratch = createStudyConsumer((consumer) => {
 			writeStudySelectionConsumer(consumer, ['small', 'large'])
 			consumer.write(
@@ -1968,7 +1975,7 @@ describe('selection', () => {
 		}
 	}, 240000)
 
-	it('closure: forward-slash absolute paths freeze, select, write, and read as their canonical form does, and a traversal still refuses', async () => {
+	it('`closure` freezes, selects, writes, and reads forward-slash absolute paths as canonical, and still refuses a traversal', async () => {
 		const scratch = createStudyConsumer((consumer) =>
 			writeStudySelectionConsumer(consumer, ['small', 'large']),
 		)
@@ -2009,7 +2016,7 @@ describe('selection', () => {
 		}
 	}, 240000)
 
-	it('selection: replay', async () => {
+	it('`selection` replays a selected study', async () => {
 		const scratch = createStudyConsumer()
 		const library = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 		const server = await createOllamaFixture({
@@ -2084,7 +2091,7 @@ describe('selection', () => {
 })
 
 describe('grading', () => {
-	it('grade: one sealed result under two rubrics keeps two identities over an unchanged seal, and one rubric twice keeps one', async () => {
+	it('`grade` keeps two identities over an unchanged seal for one sealed result under two rubrics, and keeps one for one rubric twice', async () => {
 		const scratch = createStudyConsumer()
 		const signal = new AbortController().signal
 		try {
@@ -2147,7 +2154,7 @@ describe('grading', () => {
 })
 
 describe('report readings', () => {
-	it('report: a keyed replay states its source by id under tmp/studies, or absent when none sits there', async () => {
+	it('`report` states the keyed replay source by id under tmp/studies, or absent when none sits there', async () => {
 		const scratch = createScratch()
 		const signal = new AbortController().signal
 		try {
@@ -2219,7 +2226,7 @@ describe('report readings', () => {
 })
 
 describe('history', () => {
-	it('history: lists the results of one identity in creation order with each difference from the preceding result, their spread, and the last wall time as the estimate', async () => {
+	it('`history` lists the results of one identity in creation order with each difference from the preceding result, their spread, and the last wall time as the estimate', async () => {
 		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 		try {
 			const directory = join(scratch.path, 'tmp', 'studies', 'runs')
@@ -2290,7 +2297,7 @@ describe('history', () => {
 		}
 	})
 
-	it('history: groups the results of two identities apart, each under its own fingerprint', async () => {
+	it('`history` groups the results of two identities apart, each under its own fingerprint', async () => {
 		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 		try {
 			const directory = join(scratch.path, 'tmp', 'studies', 'runs')
@@ -2331,7 +2338,7 @@ describe('history', () => {
 		}
 	})
 
-	it('history: skips and counts an unsealed result, refuses a directory that holds no result by path, passes over a file, and writes nothing', async () => {
+	it('`history` skips and counts an unsealed result, refuses a directory that holds no result by path, passes over a file, and writes nothing', async () => {
 		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 		try {
 			const directory = join(scratch.path, 'runs')
@@ -2365,7 +2372,7 @@ describe('history', () => {
 		}
 	})
 
-	it('history: refuses a missing directory with CUSTODY and names the selector', async () => {
+	it('`history` refuses a missing directory with CUSTODY and names the selector', async () => {
 		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 		try {
 			const command = new StudyCommand({

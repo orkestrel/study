@@ -27,7 +27,8 @@ import { readStudyExchanges, readStudyResult } from '../../../../src/server/stor
 import { hashStudyBytes } from '../../../../src/server/helpers.js'
 
 describe('StudyWorker', () => {
-	it('F2 refuses a profile-mismatched declaration through its own parent channel before creating a sink', async () => {
+	// F2
+	it('refuses a profile-mismatched declaration through its own parent channel before creating a sink', async () => {
 		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 		try {
 			const entry = await buildStudyCLI(scratch)
@@ -63,7 +64,8 @@ describe('StudyWorker', () => {
 		}
 	}, 60000)
 
-	it('F2 rechecks replay runtime and continuation content through its own parent channel', async () => {
+	// F2
+	it('rechecks replay runtime and continuation content through its own parent channel', async () => {
 		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 		try {
 			const entry = await buildStudyCLI(scratch)

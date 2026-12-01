@@ -12,7 +12,7 @@ import {
 const URL_ORIGIN = 'http://127.0.0.1:1'
 
 describe('StudyOllamaKeyedReplay', () => {
-	it('triage preserves exact reply bytes and chunks and cannot answer another listed role', async () => {
+	it('`triage` preserves exact reply bytes and chunks and cannot answer another listed role', async () => {
 		const text = '{\n"answers":{},"note":"résumé 🦉"\n}'
 		const chunks = [1, 2, Buffer.byteLength(text) - 3]
 		const history = buildStudyKeyedHistory(['triage'], [text], chunks)

@@ -34,476 +34,488 @@ import {
 	buildStudyScenario,
 } from '../../setupStudy.js'
 
-it('omits undefined entries in order and keeps falsy declared values', () => {
-	expect(
-		Object.keys(omitStudyAbsent({ a: 1, b: undefined, c: 0, d: false, e: null, f: '' })),
-	).toEqual(['a', 'c', 'd', 'e', 'f'])
-	expect(omitStudyAbsent({})).toEqual({})
-	expect(omitStudyAbsent({ b: undefined })).toEqual({})
-})
-
-it('normalizes a profile so every undeclared optional role is absent and the declared order holds', () => {
-	const base = buildStudyProfile()
-	expect(normalizeStudyProfile({ ...base, record: undefined })).not.toHaveProperty('record')
-	expect(
-		normalizeStudyProfile({ ...base, record: { bytes: 4096, calls: 256, duration: 15000 } }),
-	).toHaveProperty('record', {
-		bytes: 4096,
-		calls: 256,
-		duration: 15000,
+describe('Study core helpers', () => {
+	it('omits undefined entries in order and keeps falsy declared values', () => {
+		expect(
+			Object.keys(omitStudyAbsent({ a: 1, b: undefined, c: 0, d: false, e: null, f: '' })),
+		).toEqual(['a', 'c', 'd', 'e', 'f'])
+		expect(omitStudyAbsent({})).toEqual({})
+		expect(omitStudyAbsent({ b: undefined })).toEqual({})
 	})
-	const absent = normalizeStudyProfile(base)
-	expect(Object.keys(absent)).toEqual(['name', 'agent', 'subject', 'roots', 'bounds', 'room'])
-	const provider = {
-		entry: 'dist/index.js',
-		url: 'http://127.0.0.1:11435',
-		model: 'subject',
-		judge: undefined,
-		digest: { model: 'a'.repeat(64), judge: undefined },
-	}
-	const plain = normalizeStudyProfile({ ...base, provider })
-	expect(JSON.stringify(plain)).not.toMatch(/judge/)
-	expect(plain).toEqual({
-		...absent,
-		room: { context: 512, output: 32, safety: 16, think: false },
-		provider: {
-			entry: provider.entry,
-			url: provider.url,
+
+	it('normalizes a profile so every undeclared optional role is absent and the declared order holds', () => {
+		const base = buildStudyProfile()
+		expect(normalizeStudyProfile({ ...base, record: undefined })).not.toHaveProperty('record')
+		expect(
+			normalizeStudyProfile({ ...base, record: { bytes: 4096, calls: 256, duration: 15000 } }),
+		).toHaveProperty('record', {
+			bytes: 4096,
+			calls: 256,
+			duration: 15000,
+		})
+		const absent = normalizeStudyProfile(base)
+		expect(Object.keys(absent)).toEqual(['name', 'agent', 'subject', 'roots', 'bounds', 'room'])
+		const provider = {
+			entry: 'dist/index.js',
+			url: 'http://127.0.0.1:11435',
 			model: 'subject',
-			digest: { model: 'a'.repeat(64) },
-		},
+			judge: undefined,
+			digest: { model: 'a'.repeat(64), judge: undefined },
+		}
+		const plain = normalizeStudyProfile({ ...base, provider })
+		expect(JSON.stringify(plain)).not.toMatch(/judge/)
+		expect(plain).toEqual({
+			...absent,
+			room: { context: 512, output: 32, safety: 16, think: false },
+			provider: {
+				entry: provider.entry,
+				url: provider.url,
+				model: 'subject',
+				digest: { model: 'a'.repeat(64) },
+			},
+		})
+		const declared = normalizeStudyProfile({
+			...base,
+			provider: {
+				...provider,
+				judge: 'judge',
+				digest: { model: 'a'.repeat(64), judge: 'b'.repeat(64) },
+			},
+		})
+		expect(JSON.stringify(declared)).toContain('"judge":"judge"')
+		expect(JSON.stringify(declared)).toContain(`"judge":"${'b'.repeat(64)}"`)
 	})
-	const declared = normalizeStudyProfile({
-		...base,
-		provider: {
-			...provider,
-			judge: 'judge',
-			digest: { model: 'a'.repeat(64), judge: 'b'.repeat(64) },
-		},
-	})
-	expect(JSON.stringify(declared)).toContain('"judge":"judge"')
-	expect(JSON.stringify(declared)).toContain(`"judge":"${'b'.repeat(64)}"`)
-})
 
-it('normalizes an absent daemon environment while retaining declared daemon identities', () => {
-	const provider = buildStudyDaemonProvider()
-	const daemon = provider.daemon
-	if (daemon === undefined) throw new Error('Missing daemon fixture')
-	expect(
-		normalizeStudyProfile({
-			...buildStudyProfile(),
-			provider: { ...provider, daemon: { ...daemon, environment: undefined } },
-		}),
-	).toHaveProperty('provider.daemon', {
-		executable: daemon.executable,
-		models: daemon.models,
-	})
-	expect(normalizeStudyProfile({ ...buildStudyProfile(), provider })).toHaveProperty(
-		'provider.daemon.environment',
-		{ OLLAMA_MODELS: '/models' },
-	)
-})
-
-it('requires own exact enumerable data fields without invoking accessors', () => {
-	expect(matchesStudyKeys({ id: 'one' }, ['id'])).toBe(true)
-	expect(matchesStudyKeys({ id: 'one', optional: undefined }, ['id'], ['optional'])).toBe(true)
-	expect(matchesStudyKeys({ id: 'one', typo: true }, ['id'])).toBe(false)
-	expect(matchesStudyKeys(Object.create({ id: 'one' }), ['id'])).toBe(false)
-	expect(
-		matchesStudyKeys(
-			Object.defineProperty({}, 'id', {
-				get: () => {
-					throw new Error('read')
-				},
-				enumerable: true,
+	it('normalizes an absent daemon environment while retaining declared daemon identities', () => {
+		const provider = buildStudyDaemonProvider()
+		const daemon = provider.daemon
+		if (daemon === undefined) throw new Error('Missing daemon fixture')
+		expect(
+			normalizeStudyProfile({
+				...buildStudyProfile(),
+				provider: { ...provider, daemon: { ...daemon, environment: undefined } },
 			}),
-			['id'],
-		),
-	).toBe(false)
-	expect(matchesStudyKeys({ id: 'one', [Symbol('extra')]: true }, ['id'])).toBe(false)
-	expect(matchesStudyKeys(Object.defineProperty({}, 'id', { value: 'one' }), ['id'])).toBe(false)
-	const revoked = Proxy.revocable({}, {})
-	revoked.revoke()
-	expect(matchesStudyKeys(revoked.proxy, [])).toBe(false)
-	expect(
-		matchesStudyKeys(
-			new Proxy(
-				{},
-				{
-					ownKeys: () => {
-						throw new Error('keys')
+		).toHaveProperty('provider.daemon', {
+			executable: daemon.executable,
+			models: daemon.models,
+		})
+		expect(normalizeStudyProfile({ ...buildStudyProfile(), provider })).toHaveProperty(
+			'provider.daemon.environment',
+			{ OLLAMA_MODELS: '/models' },
+		)
+	})
+
+	it('requires own exact enumerable data fields without invoking accessors', () => {
+		expect(matchesStudyKeys({ id: 'one' }, ['id'])).toBe(true)
+		expect(matchesStudyKeys({ id: 'one', optional: undefined }, ['id'], ['optional'])).toBe(true)
+		expect(matchesStudyKeys({ id: 'one', typo: true }, ['id'])).toBe(false)
+		expect(matchesStudyKeys(Object.create({ id: 'one' }), ['id'])).toBe(false)
+		expect(
+			matchesStudyKeys(
+				Object.defineProperty({}, 'id', {
+					get: () => {
+						throw new Error('read')
 					},
-				},
+					enumerable: true,
+				}),
+				['id'],
 			),
-			[],
-		),
-	).toBe(false)
-})
+		).toBe(false)
+		expect(matchesStudyKeys({ id: 'one', [Symbol('extra')]: true }, ['id'])).toBe(false)
+		expect(matchesStudyKeys(Object.defineProperty({}, 'id', { value: 'one' }), ['id'])).toBe(false)
+		const revoked = Proxy.revocable({}, {})
+		revoked.revoke()
+		expect(matchesStudyKeys(revoked.proxy, [])).toBe(false)
+		expect(
+			matchesStudyKeys(
+				new Proxy(
+					{},
+					{
+						ownKeys: () => {
+							throw new Error('keys')
+						},
+					},
+				),
+				[],
+			),
+		).toBe(false)
+	})
 
-it('preserves row order and keeps every repetition distinct with portable unique ids', () => {
-	const schedule = buildStudySchedule(buildStudyDefinition(), [
-		buildStudyScenario('second'),
-		buildStudyScenario(),
-	])
-	expect(schedule).toEqual([
-		{ id: 'r1-s1-a2', scenario: 'first', arm: 'large', repetition: 0 },
-		{ id: 'r1-s1-a1', scenario: 'first', arm: 'small', repetition: 0 },
-		{ id: 'r1-s2-a2', scenario: 'second', arm: 'large', repetition: 0 },
-		{ id: 'r1-s2-a1', scenario: 'second', arm: 'small', repetition: 0 },
-		{ id: 'r2-s1-a1', scenario: 'first', arm: 'small', repetition: 1 },
-		{ id: 'r2-s1-a2', scenario: 'first', arm: 'large', repetition: 1 },
-		{ id: 'r2-s2-a1', scenario: 'second', arm: 'small', repetition: 1 },
-		{ id: 'r2-s2-a2', scenario: 'second', arm: 'large', repetition: 1 },
-	])
-	expect(new Set(schedule.map((trial) => trial.id)).size).toBe(8)
-	expect(Object.isFrozen(schedule)).toBe(true)
-	expect(schedule.every(Object.isFrozen)).toBe(true)
-})
+	it('preserves row order and keeps every repetition distinct with portable unique ids', () => {
+		const schedule = buildStudySchedule(buildStudyDefinition(), [
+			buildStudyScenario('second'),
+			buildStudyScenario(),
+		])
+		expect(schedule).toEqual([
+			{ id: 'r1-s1-a2', scenario: 'first', arm: 'large', repetition: 0 },
+			{ id: 'r1-s1-a1', scenario: 'first', arm: 'small', repetition: 0 },
+			{ id: 'r1-s2-a2', scenario: 'second', arm: 'large', repetition: 0 },
+			{ id: 'r1-s2-a1', scenario: 'second', arm: 'small', repetition: 0 },
+			{ id: 'r2-s1-a1', scenario: 'first', arm: 'small', repetition: 1 },
+			{ id: 'r2-s1-a2', scenario: 'first', arm: 'large', repetition: 1 },
+			{ id: 'r2-s2-a1', scenario: 'second', arm: 'small', repetition: 1 },
+			{ id: 'r2-s2-a2', scenario: 'second', arm: 'large', repetition: 1 },
+		])
+		expect(new Set(schedule.map((trial) => trial.id)).size).toBe(8)
+		expect(Object.isFrozen(schedule)).toBe(true)
+		expect(schedule.every(Object.isFrozen)).toBe(true)
+	})
 
-it('rejects duplicate, missing, foreign and oversized scenario populations', () => {
-	const definition = buildStudyDefinition()
-	const scenarios = [buildStudyScenario(), buildStudyScenario('second')]
-	expect(() =>
-		buildStudySchedule(definition, [...scenarios, scenarios[0] ?? buildStudyScenario()]),
-	).toThrow(StudyError)
-	expect(() => buildStudySchedule(definition, [buildStudyScenario()])).toThrow(StudyError)
-	expect(() =>
-		buildStudySchedule(definition, [buildStudyScenario(), buildStudyScenario('foreign')]),
-	).toThrow(StudyError)
-	expect(() =>
-		buildStudySchedule(
-			buildStudyDefinition({ order: Array.from({ length: 1025 }, () => ['small', 'large']) }),
-			scenarios,
-		),
-	).toThrow(StudyError)
-})
-
-it('enforces a valid profile, all criterion references, complete goal coverage, purpose and room allowances', () => {
-	const manifest = buildStudyManifest()
-	const rubric = buildStudyRubric()
-	const profile = { ...buildStudyProfile(), qualification: 'tmp/studies/capacity' }
-	expect(() =>
-		validateStudyInputs(manifest.definition, manifest.scenarios, rubric, profile),
-	).not.toThrow()
-	// A profile that fails its own guard is refused even when every cross-reference and allowance holds.
-	expect(() =>
-		validateStudyInputs(manifest.definition, manifest.scenarios, rubric, { ...profile, roots: [] }),
-	).toThrow('Invalid rubric or profile')
-	expect(() =>
-		validateStudyInputs(
-			manifest.definition,
-			manifest.scenarios,
-			{ ...rubric, criteria: rubric.criteria.slice(1) },
-			profile,
-		),
-	).toThrow(StudyError)
-	expect(() =>
-		validateStudyInputs(
-			manifest.definition,
-			manifest.scenarios,
-			{
-				...rubric,
-				criteria: rubric.criteria.map((criterion) => ({ ...criterion, goal: 'foreign' })),
-			},
-			profile,
-		),
-	).toThrow(StudyError)
-	expect(() =>
-		validateStudyInputs(
-			{ ...manifest.definition, purpose: 'mechanism' },
-			manifest.scenarios,
-			rubric,
-			profile,
-		),
-	).toThrow(StudyError)
-	expect(() =>
-		validateStudyInputs(manifest.definition, manifest.scenarios, rubric, {
-			...profile,
-			room: { ...profile.room, output: 101 },
-		}),
-	).toThrow(StudyError)
-	expect(() =>
-		validateStudyInputs(manifest.definition, manifest.scenarios, rubric, {
-			...profile,
-			room: { ...profile.room, context: 110 },
-		}),
-	).toThrow(StudyError)
-	expect(() =>
-		validateStudyInputs(
-			manifest.definition,
-			manifest.scenarios,
-			{ ...rubric, version: '2' },
-			profile,
-		),
-	).not.toThrow()
-})
-
-it('binds rubric paths independently of versioned regrading over the same execution', () => {
-	const original = buildStudyManifest()
-	const manifest = { ...original, definition: { ...original.definition, rubric: 'rubric.json' } }
-	const rubric = buildStudyRubric()
-	const assessment = buildStudyAssessment(manifest.schedule)
-	expect(() =>
-		validateStudyInputs(manifest.definition, manifest.scenarios, rubric, {
-			...buildStudyProfile(),
-			qualification: 'tmp/studies/capacity',
-		}),
-	).not.toThrow()
-	const first = computeStudyScores(manifest, rubric, assessment)
-	const revised = { ...rubric, version: '2' }
-	expect(computeStudyScores(manifest, revised, { ...assessment, rubric: 'd'.repeat(64) })).toEqual(
-		first,
-	)
-	expect(manifest.definition.rubric).toBe('rubric.json')
-	expect(manifest.schedule).toBe(original.schedule)
-	expect(() =>
-		computeStudyScores(manifest, { ...revised, criteria: revised.criteria.slice(1) }, assessment),
-	).toThrow(StudyError)
-	expect(() =>
-		computeStudyScores(
-			manifest,
-			{
-				...revised,
-				criteria: revised.criteria.map((criterion) => ({ ...criterion, goal: 'foreign' })),
-			},
-			assessment,
-		),
-	).toThrow(StudyError)
-})
-
-it('requires a capacity qualification for quality after existing room and coverage checks', () => {
-	const manifest = buildStudyManifest()
-	const definition = { ...manifest.definition, purpose: 'quality' as const }
-	const profile = buildStudyProfile()
-	const rubric = buildStudyRubric()
-	expect(() => validateStudyInputs(definition, manifest.scenarios, rubric, profile)).toThrow(
-		expect.objectContaining({
-			code: 'CONFIG',
-			message: 'Quality studies require a capacity qualification',
-		}),
-	)
-	expect(() =>
-		validateStudyInputs(definition, manifest.scenarios, rubric, {
-			...profile,
-			room: { ...profile.room, context: 110 },
-		}),
-	).toThrow('Request allowance does not fit the model room')
-	expect(() =>
-		validateStudyInputs(
-			definition,
-			manifest.scenarios,
-			{ ...rubric, criteria: rubric.criteria.slice(1) },
-			profile,
-		),
-	).toThrow('Every declared goal needs a criterion')
-	expect(() =>
-		validateStudyInputs(definition, manifest.scenarios, rubric, {
-			...profile,
-			qualification: 'tmp/studies/capacity',
-		}),
-	).not.toThrow()
-	const mechanical = {
-		...rubric,
-		criteria: rubric.criteria.map((criterion) => ({ ...criterion, method: 'state' as const })),
-	}
-	for (const purpose of STUDY_UNQUALIFIED_PURPOSES)
+	it('rejects duplicate, missing, foreign and oversized scenario populations', () => {
+		const definition = buildStudyDefinition()
+		const scenarios = [buildStudyScenario(), buildStudyScenario('second')]
 		expect(() =>
-			validateStudyInputs({ ...definition, purpose }, manifest.scenarios, mechanical, profile),
+			buildStudySchedule(definition, [...scenarios, scenarios[0] ?? buildStudyScenario()]),
+		).toThrow(StudyError)
+		expect(() => buildStudySchedule(definition, [buildStudyScenario()])).toThrow(StudyError)
+		expect(() =>
+			buildStudySchedule(definition, [buildStudyScenario(), buildStudyScenario('foreign')]),
+		).toThrow(StudyError)
+		expect(() =>
+			buildStudySchedule(
+				buildStudyDefinition({ order: Array.from({ length: 1025 }, () => ['small', 'large']) }),
+				scenarios,
+			),
+		).toThrow(StudyError)
+	})
+
+	it('enforces a valid profile, all criterion references, complete goal coverage, purpose and room allowances', () => {
+		const manifest = buildStudyManifest()
+		const rubric = buildStudyRubric()
+		const profile = { ...buildStudyProfile(), qualification: 'tmp/studies/capacity' }
+		expect(() =>
+			validateStudyInputs(manifest.definition, manifest.scenarios, rubric, profile),
 		).not.toThrow()
-})
+		// A profile that fails its own guard is refused even when every cross-reference and allowance holds.
+		expect(() =>
+			validateStudyInputs(manifest.definition, manifest.scenarios, rubric, {
+				...profile,
+				roots: [],
+			}),
+		).toThrow('Invalid rubric or profile')
+		expect(() =>
+			validateStudyInputs(
+				manifest.definition,
+				manifest.scenarios,
+				{ ...rubric, criteria: rubric.criteria.slice(1) },
+				profile,
+			),
+		).toThrow(StudyError)
+		expect(() =>
+			validateStudyInputs(
+				manifest.definition,
+				manifest.scenarios,
+				{
+					...rubric,
+					criteria: rubric.criteria.map((criterion) => ({ ...criterion, goal: 'foreign' })),
+				},
+				profile,
+			),
+		).toThrow(StudyError)
+		expect(() =>
+			validateStudyInputs(
+				{ ...manifest.definition, purpose: 'mechanism' },
+				manifest.scenarios,
+				rubric,
+				profile,
+			),
+		).toThrow(StudyError)
+		expect(() =>
+			validateStudyInputs(manifest.definition, manifest.scenarios, rubric, {
+				...profile,
+				room: { ...profile.room, output: 101 },
+			}),
+		).toThrow(StudyError)
+		expect(() =>
+			validateStudyInputs(manifest.definition, manifest.scenarios, rubric, {
+				...profile,
+				room: { ...profile.room, context: 110 },
+			}),
+		).toThrow(StudyError)
+		expect(() =>
+			validateStudyInputs(
+				manifest.definition,
+				manifest.scenarios,
+				{ ...rubric, version: '2' },
+				profile,
+			),
+		).not.toThrow()
+	})
 
-it('retains unserved and missing judgments in each complete horizon', () => {
-	const manifest = buildStudyManifest()
-	const rubric = buildStudyRubric()
-	const assessment = buildStudyAssessment(manifest.schedule)
-	expect(computeStudyScores(manifest, rubric, assessment)).toEqual(
-		['small', 'large'].map((arm) => ({
-			arm,
-			total: 8,
-			achieved: 0,
-			unsuccessful: 0,
-			unknown: 8,
-			critical: 0,
-			lower: 0,
-			upper: 1,
-			coverage: 0,
-		})),
-	)
-	const judged = {
-		...assessment,
-		judgments: [
-			buildStudyJudgment('r1-s1-a1'),
-			buildStudyJudgment('r2-s1-a1', 'first-write', 'unsuccessful'),
-			buildStudyJudgment('r1-s1-a1', 'first-read', 'unknown', 'human'),
-		],
-	}
-	expect(computeStudyScores(manifest, rubric, judged)).toEqual([
-		{
-			arm: 'small',
-			total: 8,
-			achieved: 1,
-			unsuccessful: 1,
-			unknown: 6,
-			critical: 1,
-			lower: 0.125,
-			upper: 0.875,
-			coverage: 0.25,
-		},
-		{
-			arm: 'large',
-			total: 8,
-			achieved: 0,
-			unsuccessful: 0,
-			unknown: 8,
-			critical: 0,
-			lower: 0,
-			upper: 1,
-			coverage: 0,
-		},
-	])
-})
+	it('binds rubric paths independently of versioned regrading over the same execution', () => {
+		const original = buildStudyManifest()
+		const manifest = { ...original, definition: { ...original.definition, rubric: 'rubric.json' } }
+		const rubric = buildStudyRubric()
+		const assessment = buildStudyAssessment(manifest.schedule)
+		expect(() =>
+			validateStudyInputs(manifest.definition, manifest.scenarios, rubric, {
+				...buildStudyProfile(),
+				qualification: 'tmp/studies/capacity',
+			}),
+		).not.toThrow()
+		const first = computeStudyScores(manifest, rubric, assessment)
+		const revised = { ...rubric, version: '2' }
+		expect(
+			computeStudyScores(manifest, revised, { ...assessment, rubric: 'd'.repeat(64) }),
+		).toEqual(first)
+		expect(manifest.definition.rubric).toBe('rubric.json')
+		expect(manifest.schedule).toBe(original.schedule)
+		expect(() =>
+			computeStudyScores(manifest, { ...revised, criteria: revised.criteria.slice(1) }, assessment),
+		).toThrow(StudyError)
+		expect(() =>
+			computeStudyScores(
+				manifest,
+				{
+					...revised,
+					criteria: revised.criteria.map((criterion) => ({ ...criterion, goal: 'foreign' })),
+				},
+				assessment,
+			),
+		).toThrow(StudyError)
+	})
 
-it('rejects incomplete schedules, mismatched attempts, foreign or duplicate judgments and methods', () => {
-	const manifest = buildStudyManifest()
-	const rubric = buildStudyRubric()
-	const assessment = buildStudyAssessment(manifest.schedule)
-	const judgment = buildStudyJudgment('r1-s1-a1')
-	expect(() =>
-		computeStudyScores({ ...manifest, schedule: manifest.schedule.slice(1) }, rubric, assessment),
-	).toThrow(StudyError)
-	expect(() =>
-		computeStudyScores(
-			{ ...manifest, schedule: [...manifest.schedule].reverse() },
+	it('requires a capacity qualification for quality after existing room and coverage checks', () => {
+		const manifest = buildStudyManifest()
+		const definition = { ...manifest.definition, purpose: 'quality' as const }
+		const profile = buildStudyProfile()
+		const rubric = buildStudyRubric()
+		expect(() => validateStudyInputs(definition, manifest.scenarios, rubric, profile)).toThrow(
+			expect.objectContaining({
+				code: 'CONFIG',
+				message: 'Quality studies require a capacity qualification',
+			}),
+		)
+		expect(() =>
+			validateStudyInputs(definition, manifest.scenarios, rubric, {
+				...profile,
+				room: { ...profile.room, context: 110 },
+			}),
+		).toThrow('Request allowance does not fit the model room')
+		expect(() =>
+			validateStudyInputs(
+				definition,
+				manifest.scenarios,
+				{ ...rubric, criteria: rubric.criteria.slice(1) },
+				profile,
+			),
+		).toThrow('Every declared goal needs a criterion')
+		expect(() =>
+			validateStudyInputs(definition, manifest.scenarios, rubric, {
+				...profile,
+				qualification: 'tmp/studies/capacity',
+			}),
+		).not.toThrow()
+		const mechanical = {
+			...rubric,
+			criteria: rubric.criteria.map((criterion) => ({ ...criterion, method: 'state' as const })),
+		}
+		for (const purpose of STUDY_UNQUALIFIED_PURPOSES)
+			expect(() =>
+				validateStudyInputs({ ...definition, purpose }, manifest.scenarios, mechanical, profile),
+			).not.toThrow()
+	})
+
+	it('retains unserved and missing judgments in each complete horizon', () => {
+		const manifest = buildStudyManifest()
+		const rubric = buildStudyRubric()
+		const assessment = buildStudyAssessment(manifest.schedule)
+		expect(computeStudyScores(manifest, rubric, assessment)).toEqual(
+			['small', 'large'].map((arm) => ({
+				arm,
+				total: 8,
+				achieved: 0,
+				unsuccessful: 0,
+				unknown: 8,
+				critical: 0,
+				lower: 0,
+				upper: 1,
+				coverage: 0,
+			})),
+		)
+		const judged = {
+			...assessment,
+			judgments: [
+				buildStudyJudgment('r1-s1-a1'),
+				buildStudyJudgment('r2-s1-a1', 'first-write', 'unsuccessful'),
+				buildStudyJudgment('r1-s1-a1', 'first-read', 'unknown', 'human'),
+			],
+		}
+		expect(computeStudyScores(manifest, rubric, judged)).toEqual([
+			{
+				arm: 'small',
+				total: 8,
+				achieved: 1,
+				unsuccessful: 1,
+				unknown: 6,
+				critical: 1,
+				lower: 0.125,
+				upper: 0.875,
+				coverage: 0.25,
+			},
+			{
+				arm: 'large',
+				total: 8,
+				achieved: 0,
+				unsuccessful: 0,
+				unknown: 8,
+				critical: 0,
+				lower: 0,
+				upper: 1,
+				coverage: 0,
+			},
+		])
+	})
+
+	it('rejects incomplete schedules, mismatched attempts, foreign or duplicate judgments and methods', () => {
+		const manifest = buildStudyManifest()
+		const rubric = buildStudyRubric()
+		const assessment = buildStudyAssessment(manifest.schedule)
+		const judgment = buildStudyJudgment('r1-s1-a1')
+		expect(() =>
+			computeStudyScores({ ...manifest, schedule: manifest.schedule.slice(1) }, rubric, assessment),
+		).toThrow(StudyError)
+		expect(() =>
+			computeStudyScores(
+				{ ...manifest, schedule: [...manifest.schedule].reverse() },
+				rubric,
+				assessment,
+			),
+		).toThrow(StudyError)
+		expect(() =>
+			computeStudyScores(manifest, rubric, {
+				...assessment,
+				attempts: assessment.attempts.slice(1),
+			}),
+		).toThrow(StudyError)
+		expect(() =>
+			computeStudyScores(manifest, rubric, {
+				...assessment,
+				attempts: [...assessment.attempts.slice(1), 'foreign'],
+			}),
+		).toThrow(StudyError)
+		expect(() =>
+			computeStudyScores(manifest, rubric, { ...assessment, judgments: [judgment, judgment] }),
+		).toThrow(StudyError)
+		expect(() =>
+			computeStudyScores(manifest, rubric, {
+				...assessment,
+				judgments: [buildStudyJudgment('foreign')],
+			}),
+		).toThrow(StudyError)
+		expect(() =>
+			computeStudyScores(manifest, rubric, {
+				...assessment,
+				judgments: [buildStudyJudgment('r1-s1-a1', 'second-write')],
+			}),
+		).toThrow(StudyError)
+		expect(() =>
+			computeStudyScores(manifest, rubric, {
+				...assessment,
+				judgments: [buildStudyJudgment('r1-s1-a1', 'first-write', 'achieved', 'human')],
+			}),
+		).toThrow(StudyError)
+		expect(() =>
+			computeStudyScores(manifest, rubric, {
+				...assessment,
+				judgments: [buildStudyJudgment('r1-s1-a1', 'first-read', 'achieved', 'state')],
+			}),
+		).toThrow(StudyError)
+	})
+
+	it('projects each unknown stop reading to null and preserves distinct known readings', () => {
+		expect(studyStopToJSON(buildStudyStop())).toEqual({
+			layer: 'model',
+			id: 'num_predict',
+			max: 8,
+			consumed: 9,
+		})
+		expect(studyStopToJSON(buildStudyStop({ max: undefined, consumed: undefined }))).toEqual({
+			layer: 'model',
+			id: 'num_predict',
+			max: null,
+			consumed: null,
+		})
+	})
+
+	it('filters a schedule to the trial a selection names and keeps every trial without one', () => {
+		const schedule = buildStudyManifest().schedule
+		expect(filterStudySchedule(schedule, undefined)).toEqual(schedule)
+		expect(filterStudySchedule(schedule, 'r2-s1-a2')).toEqual([
+			{ id: 'r2-s1-a2', scenario: 'first', arm: 'large', repetition: 1 },
+		])
+		expect(filterStudySchedule(schedule, 'r9-s9-a9')).toEqual([])
+		expect(filterStudySchedule([], 'r1-s1-a1')).toEqual([])
+		expect(schedule).toHaveLength(8)
+	})
+
+	it('projects goals to an inclusive declared range and refuses an absent or reversed range as empty', () => {
+		const goals = ['g1', 'g2', 'g3', 'g4'].map((id) => ({ id, input: id }))
+		expect(filterStudyGoals(goals, undefined)).toEqual(goals)
+		expect(filterStudyGoals(goals, { first: 'g2', last: 'g3' })).toEqual([goals[1], goals[2]])
+		expect(filterStudyGoals(goals, { first: 'g3', last: 'g3' })).toEqual([goals[2]])
+		expect(filterStudyGoals(goals, { first: 'g1', last: 'g4' })).toEqual(goals)
+		expect(filterStudyGoals(goals, { first: 'g3', last: 'g2' })).toEqual([])
+		expect(filterStudyGoals(goals, { first: 'g0', last: 'g2' })).toEqual([])
+		expect(filterStudyGoals(goals, { first: 'g2', last: 'g9' })).toEqual([])
+		expect(filterStudyGoals([], { first: 'g1', last: 'g1' })).toEqual([])
+		expect(goals.map((goal) => goal.id)).toEqual(['g1', 'g2', 'g3', 'g4'])
+	})
+
+	it('keeps the criteria whose scenario and goal the scenarios declare, in rubric order', () => {
+		const criteria = buildStudyRubric().criteria
+		const scenarios = [buildStudyScenario('second'), buildStudyScenario()]
+		expect(filterStudyCriteria(criteria, scenarios)).toEqual(criteria)
+		const projected = [{ id: 'second', goals: [{ id: 'read', input: [] }] }, buildStudyScenario()]
+		expect(filterStudyCriteria(criteria, projected).map((criterion) => criterion.id)).toEqual([
+			'first-write',
+			'first-read',
+			'second-read',
+		])
+		expect(filterStudyCriteria(criteria, [])).toEqual([])
+		expect(filterStudyCriteria([], scenarios)).toEqual([])
+	})
+
+	it('scores a selected manifest over its scheduled arms and leaves an unselected manifest unchanged', () => {
+		const manifest = buildStudyManifest()
+		const rubric = buildStudyRubric()
+		const unselected = computeStudyScores(manifest, rubric, buildStudyAssessment(manifest.schedule))
+		expect(unselected.map((score) => score.arm)).toEqual(['small', 'large'])
+		const schedule = manifest.schedule.filter((trial) => trial.id === 'r2-s1-a2')
+		const selection = { trial: 'r2-s1-a2', goals: undefined, seed: undefined }
+		const selected = { ...manifest, schedule, selection }
+		const scores = computeStudyScores(
+			selected,
 			rubric,
-			assessment,
-		),
-	).toThrow(StudyError)
-	expect(() =>
-		computeStudyScores(manifest, rubric, { ...assessment, attempts: assessment.attempts.slice(1) }),
-	).toThrow(StudyError)
-	expect(() =>
-		computeStudyScores(manifest, rubric, {
-			...assessment,
-			attempts: [...assessment.attempts.slice(1), 'foreign'],
-		}),
-	).toThrow(StudyError)
-	expect(() =>
-		computeStudyScores(manifest, rubric, { ...assessment, judgments: [judgment, judgment] }),
-	).toThrow(StudyError)
-	expect(() =>
-		computeStudyScores(manifest, rubric, {
-			...assessment,
-			judgments: [buildStudyJudgment('foreign')],
-		}),
-	).toThrow(StudyError)
-	expect(() =>
-		computeStudyScores(manifest, rubric, {
-			...assessment,
-			judgments: [buildStudyJudgment('r1-s1-a1', 'second-write')],
-		}),
-	).toThrow(StudyError)
-	expect(() =>
-		computeStudyScores(manifest, rubric, {
-			...assessment,
-			judgments: [buildStudyJudgment('r1-s1-a1', 'first-write', 'achieved', 'human')],
-		}),
-	).toThrow(StudyError)
-	expect(() =>
-		computeStudyScores(manifest, rubric, {
-			...assessment,
-			judgments: [buildStudyJudgment('r1-s1-a1', 'first-read', 'achieved', 'state')],
-		}),
-	).toThrow(StudyError)
-})
-
-it('projects each unknown stop reading to null and preserves distinct known readings', () => {
-	expect(studyStopToJSON(buildStudyStop())).toEqual({
-		layer: 'model',
-		id: 'num_predict',
-		max: 8,
-		consumed: 9,
+			buildStudyAssessment(schedule, [buildStudyJudgment('r2-s1-a2')]),
+		)
+		expect(scores).toEqual([
+			{
+				arm: 'large',
+				total: 2,
+				achieved: 1,
+				unsuccessful: 0,
+				unknown: 1,
+				critical: 0,
+				lower: 0.5,
+				upper: 1,
+				coverage: 0.5,
+			},
+		])
+		expect(
+			scores.flatMap((score) => [score.lower, score.upper, score.coverage]).every(Number.isFinite),
+		).toBe(true)
+		expect(() =>
+			computeStudyScores(
+				{ ...manifest, selection },
+				rubric,
+				buildStudyAssessment(manifest.schedule),
+			),
+		).toThrow(/Manifest schedule differs/)
+		expect(() =>
+			computeStudyScores({ ...manifest, schedule }, rubric, buildStudyAssessment(schedule)),
+		).toThrow(/Manifest schedule differs/)
 	})
-	expect(studyStopToJSON(buildStudyStop({ max: undefined, consumed: undefined }))).toEqual({
-		layer: 'model',
-		id: 'num_predict',
-		max: null,
-		consumed: null,
-	})
-})
-
-it('filters a schedule to the trial a selection names and keeps every trial without one', () => {
-	const schedule = buildStudyManifest().schedule
-	expect(filterStudySchedule(schedule, undefined)).toEqual(schedule)
-	expect(filterStudySchedule(schedule, 'r2-s1-a2')).toEqual([
-		{ id: 'r2-s1-a2', scenario: 'first', arm: 'large', repetition: 1 },
-	])
-	expect(filterStudySchedule(schedule, 'r9-s9-a9')).toEqual([])
-	expect(filterStudySchedule([], 'r1-s1-a1')).toEqual([])
-	expect(schedule).toHaveLength(8)
-})
-
-it('projects goals to an inclusive declared range and refuses an absent or reversed range as empty', () => {
-	const goals = ['g1', 'g2', 'g3', 'g4'].map((id) => ({ id, input: id }))
-	expect(filterStudyGoals(goals, undefined)).toEqual(goals)
-	expect(filterStudyGoals(goals, { first: 'g2', last: 'g3' })).toEqual([goals[1], goals[2]])
-	expect(filterStudyGoals(goals, { first: 'g3', last: 'g3' })).toEqual([goals[2]])
-	expect(filterStudyGoals(goals, { first: 'g1', last: 'g4' })).toEqual(goals)
-	expect(filterStudyGoals(goals, { first: 'g3', last: 'g2' })).toEqual([])
-	expect(filterStudyGoals(goals, { first: 'g0', last: 'g2' })).toEqual([])
-	expect(filterStudyGoals(goals, { first: 'g2', last: 'g9' })).toEqual([])
-	expect(filterStudyGoals([], { first: 'g1', last: 'g1' })).toEqual([])
-	expect(goals.map((goal) => goal.id)).toEqual(['g1', 'g2', 'g3', 'g4'])
-})
-
-it('keeps the criteria whose scenario and goal the scenarios declare, in rubric order', () => {
-	const criteria = buildStudyRubric().criteria
-	const scenarios = [buildStudyScenario('second'), buildStudyScenario()]
-	expect(filterStudyCriteria(criteria, scenarios)).toEqual(criteria)
-	const projected = [{ id: 'second', goals: [{ id: 'read', input: [] }] }, buildStudyScenario()]
-	expect(filterStudyCriteria(criteria, projected).map((criterion) => criterion.id)).toEqual([
-		'first-write',
-		'first-read',
-		'second-read',
-	])
-	expect(filterStudyCriteria(criteria, [])).toEqual([])
-	expect(filterStudyCriteria([], scenarios)).toEqual([])
-})
-
-it('scores a selected manifest over its scheduled arms and leaves an unselected manifest unchanged', () => {
-	const manifest = buildStudyManifest()
-	const rubric = buildStudyRubric()
-	const unselected = computeStudyScores(manifest, rubric, buildStudyAssessment(manifest.schedule))
-	expect(unselected.map((score) => score.arm)).toEqual(['small', 'large'])
-	const schedule = manifest.schedule.filter((trial) => trial.id === 'r2-s1-a2')
-	const selection = { trial: 'r2-s1-a2', goals: undefined, seed: undefined }
-	const selected = { ...manifest, schedule, selection }
-	const scores = computeStudyScores(
-		selected,
-		rubric,
-		buildStudyAssessment(schedule, [buildStudyJudgment('r2-s1-a2')]),
-	)
-	expect(scores).toEqual([
-		{
-			arm: 'large',
-			total: 2,
-			achieved: 1,
-			unsuccessful: 0,
-			unknown: 1,
-			critical: 0,
-			lower: 0.5,
-			upper: 1,
-			coverage: 0.5,
-		},
-	])
-	expect(
-		scores.flatMap((score) => [score.lower, score.upper, score.coverage]).every(Number.isFinite),
-	).toBe(true)
-	expect(() =>
-		computeStudyScores({ ...manifest, selection }, rubric, buildStudyAssessment(manifest.schedule)),
-	).toThrow(/Manifest schedule differs/)
-	expect(() =>
-		computeStudyScores({ ...manifest, schedule }, rubric, buildStudyAssessment(schedule)),
-	).toThrow(/Manifest schedule differs/)
 })
 
 describe('scanStudyJSONFaults', () => {

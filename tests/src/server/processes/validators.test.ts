@@ -97,14 +97,18 @@ describe('process validators', () => {
 	})
 })
 
-it('admits only capacity and deadline IPC stops with a valid owned shape', () => {
-	for (const cause of STUDY_STOP_CAUSES)
-		expect(isStudyProcessFailure({ cause, message: 'Capped', stop: buildStudyStop() })).toBe(true)
-	expect(isStudyProcessFailure({ cause: 'capacity', message: 'Legacy' })).toBe(true)
-	for (const cause of STUDY_OTHER_CAUSES)
-		expect(isStudyProcessFailure({ cause, message: 'Capped', stop: buildStudyStop() })).toBe(false)
-	for (const stop of STUDY_INVALID_STOPS)
-		expect(isStudyProcessFailure({ cause: 'capacity', message: 'Capped', stop })).toBe(false)
+describe('isStudyProcessFailure', () => {
+	it('admits only capacity and deadline IPC stops with a valid owned shape', () => {
+		for (const cause of STUDY_STOP_CAUSES)
+			expect(isStudyProcessFailure({ cause, message: 'Capped', stop: buildStudyStop() })).toBe(true)
+		expect(isStudyProcessFailure({ cause: 'capacity', message: 'Legacy' })).toBe(true)
+		for (const cause of STUDY_OTHER_CAUSES)
+			expect(isStudyProcessFailure({ cause, message: 'Capped', stop: buildStudyStop() })).toBe(
+				false,
+			)
+		for (const stop of STUDY_INVALID_STOPS)
+			expect(isStudyProcessFailure({ cause: 'capacity', message: 'Capped', stop })).toBe(false)
+	})
 })
 
 describe('isStudyKeyedSelection', () => {

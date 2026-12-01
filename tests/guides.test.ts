@@ -176,45 +176,43 @@ await new GuideCommand({
 		)
 	})
 
-	for (const { entry, guide, source } of rows) {
-		describe(entry.concept, () => {
-			it('documents every public export with the source description and no hidden declaration', () => {
-				expect(guide.surface().length).toBeGreaterThan(0)
-				expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
-				expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
-				expect(
-					findMissingSymbols(source.exports(), source.surface()).filter(
-						(key) => !INTERNAL.includes(key),
-					),
-				).toEqual([])
-				expect(source.hidden()).toEqual([])
-				expect(guide.surface().filter(({ summary }) => summary === undefined)).toEqual([])
-				expect(source.surface().filter(({ summary }) => summary === undefined)).toEqual([])
-				expect(findDrift(guide, source)).toEqual([])
-			})
-			it('names no symbol internal that the barrel already exports', () => {
-				const stranded = findMissingSymbols(source.exports(), source.surface())
-				expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
-			})
-			it('keeps methods, examples, self imports, and test links in parity', () => {
-				for (const findings of [
-					report.sections,
-					report.methods,
-					report.declarations,
-					report.links,
-					report.tests,
-					report.fences,
-					report.examples.fences,
-					report.examples.functions,
-					report.examples.methods,
-					report.examples.titles,
-					report.imports,
-					report.drift,
-				])
-					expect(findings.filter(({ spec }) => spec === entry.spec)).toEqual([])
-			})
+	describe.for(rows)('guide parity for $entry.concept', ({ entry, guide, source }) => {
+		it('documents every public export with the source description and no hidden declaration', () => {
+			expect(guide.surface().length).toBeGreaterThan(0)
+			expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
+			expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
+			expect(
+				findMissingSymbols(source.exports(), source.surface()).filter(
+					(key) => !INTERNAL.includes(key),
+				),
+			).toEqual([])
+			expect(source.hidden()).toEqual([])
+			expect(guide.surface().filter(({ summary }) => summary === undefined)).toEqual([])
+			expect(source.surface().filter(({ summary }) => summary === undefined)).toEqual([])
+			expect(findDrift(guide, source)).toEqual([])
 		})
-	}
+		it('names no symbol internal that the barrel already exports', () => {
+			const stranded = findMissingSymbols(source.exports(), source.surface())
+			expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
+		})
+		it('keeps methods, examples, self imports, and test links in parity', () => {
+			for (const findings of [
+				report.sections,
+				report.methods,
+				report.declarations,
+				report.links,
+				report.tests,
+				report.fences,
+				report.examples.fences,
+				report.examples.functions,
+				report.examples.methods,
+				report.examples.titles,
+				report.imports,
+				report.drift,
+			])
+				expect(findings.filter(({ spec }) => spec === entry.spec)).toEqual([])
+		})
+	})
 
 	it('matches a caught system Error without accepting a plain code record', () => {
 		const { matchesSystemError } = server

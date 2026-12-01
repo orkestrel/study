@@ -361,7 +361,8 @@ describe('process helpers', () => {
 					'node_modules/x/package.json',
 					JSON.stringify({ name: 'x', version: '1.0.0', dependencies: { [dependency]: '*' } }),
 				)
-				if (write !== undefined) scratch.write(`node_modules/${dependency}/package.json`, write)
+				for (const content of write === undefined ? [] : [write])
+					scratch.write(`node_modules/${dependency}/package.json`, content)
 				expect(() => validateStudyRuntime(scratch.path, [scratch.path])).toThrow(
 					expect.objectContaining({
 						code: 'CONFIG',

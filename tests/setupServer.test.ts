@@ -1,14 +1,24 @@
 import type { StudyObservation } from '../src/core/types.js'
+import type { DistributionStage } from './setupDistribution.js'
 import { createRecorder, requireValue, waitForCondition, waitForEvent } from '@orkestrel/test'
 import { BudgetError, isBudgetError } from '@orkestrel/budget'
 import { createScratch, isRunning } from '@orkestrel/test/server'
 import { execFileSync, fork, spawnSync } from 'node:child_process'
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	writeFileSync,
+} from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { isArray, isRecord, parseJSON } from '@orkestrel/contract'
 import { createMCPClient, HTTPClientTransport } from '@orkestrel/mcp'
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { StudyChannel } from '../src/server/processes/StudyChannel.js'
+import { isArtifactError } from '../src/server/artifacts/errors.js'
 import { isStudyAllowance } from '../src/core/validators.js'
 import { parseStudyProfile } from '../src/core/parsers.js'
 import { STUDY_LAUNCH_BYTES } from '../src/server/launchers/constants.js'
@@ -110,159 +120,240 @@ import {
 	STUDY_SELECTION_RUBRIC,
 	STUDY_HISTORY_EXTRAS,
 	STUDY_HISTORY_RUNS,
+	STUDY_OLLAMA_CHAT_BODY,
+	STUDY_PROGRESS_SCALE,
 	buildStudyCostFixture,
 	buildStudySpreadFixture,
 	writeStudyHistoryFixture,
+	createStudyClosureFixture,
+	buildStudyTaskRequest,
+	createStudyAccountingPeer,
+	writeStudyMarkerAdapter,
+	buildStudyBundleFixture,
+	createStudyTaskFixture,
+	writeStudyInterruptor,
+	buildStudyWireRow,
+	buildStudyHistoryManifest,
+	buildStudyHistoryAttempt,
+	buildStudyAdjudication,
+	readStudyAdjudication,
+	buildStudyReportResult,
+	readStudySealDigests,
+	createStudyAttemptGrade,
+	createStudyRowGrade,
+	writeStudyInstallConsumer,
+	writeStudyInstallProfile,
+	writeStudyInstallDependency,
+	collectStudyInstallFiles,
+	createStudyInstallFixture,
+	writeStudyRefusalConsumer,
+	writeStudyReplyEntry,
+	StudyInstallRecorder,
+	buildOllamaTransportOptions,
+	buildOllamaStrictRoles,
+	createOllamaDiskFixture,
+	createOllamaTransportFixture,
+	createOllamaTransportProvider,
+	writeStudyMCP,
+	readStudyDistributionCore,
+	readStudyDistributionVersion,
+	checkStudyDistributionControl,
+	readStudyDistributionErrors,
+	createUnreadableArtifactDestination,
+	createStudyChannelHandler,
+	createStudyChannelOptions,
+	DerivedArtifactError,
+	buildStudyProgressRows,
+	buildStudyProgressManifest,
+	writeStudyProgressResult,
+	retainStudyPaddedResult,
+	writeStudyProgressFixture,
+	extractStudyDeclaredNames,
+	partitionStudyLabel,
+	createStudyLabelFixture,
+	buildStudyLabelMap,
+	buildStudyLabelAnswers,
+	buildStudyKeyedHistory,
+	restoreStudyEnvironment,
+	applyStudyCustodyMutation,
+	prepareOpenAdmissionScenario,
+	mutateStrictRoleAxis,
+	mutateDispatchAxis,
+	StudyCustodyMatrixContext,
+	buildStudyCustodyMatrixContext,
+	arrangeStudyCustodyContext,
+	actStudyCustodyContext,
+	assertStudyCustodyContext,
+	destroyStudyCustodyContext,
+	observeCustodyLifecycleCase,
+	observeCustodyLifecycleCases,
+	buildCustodyLifecycleScenarios,
+	StudyRequestMatrixContext,
+	buildStudyRequestMatrixContext,
+	arrangeStudyRequestContext,
+	actStudyRequestContext,
+	assertStudyRequestContext,
+	observeRequestSettlementCase,
+	observeRequestSettlementCases,
+	buildRequestSettlementScenarios,
+	observeKeyedReplayCase,
+	observeKeyedReplayCases,
 } from './setupServer.js'
 import { readStudyResult, readStudyExchanges } from '../src/server/stores/helpers.js'
 import { validateStudyCaptureDeclaration, valueToWire } from '../src/server/processes/helpers.js'
 
-it('builds a profile-matched recorded opening and owns a direct worker through cleanup', async () => {
-	const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
-	try {
-		const entry = await buildStudyCLI(scratch)
-		const options = buildStudyRecordedSessionOptions(scratch, entry, new AbortController().signal)
-		const destination = requireValue(options.exchanges?.[options.trial.id])
-		expect(() =>
-			validateStudyCaptureDeclaration(destination.declaration, options.profile, options.trial),
-		).not.toThrow()
-		expect(destination.path).toBe(join(scratch.path, 'exchanges.jsonl'))
-		const worker = createStudyWorker(entry)
+describe('study recorded opening and continuation fixtures', () => {
+	it('builds a profile-matched recorded opening and owns a direct worker through cleanup', async () => {
+		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
 		try {
-			await expect(worker.channel.request('open', valueToWire({}))).rejects.toMatchObject({
-				code: 'FAULT',
-				message: 'Worker opening declaration is invalid or driver is unsupported',
-			})
+			const entry = await buildStudyCLI(scratch)
+			const options = buildStudyRecordedSessionOptions(scratch, entry, new AbortController().signal)
+			const destination = requireValue(options.exchanges?.[options.trial.id])
+			expect(() =>
+				validateStudyCaptureDeclaration(destination.declaration, options.profile, options.trial),
+			).not.toThrow()
+			expect(destination.path).toBe(join(scratch.path, 'exchanges.jsonl'))
+			const worker = createStudyWorker(entry)
+			try {
+				await expect(worker.channel.request('open', valueToWire({}))).rejects.toMatchObject({
+					code: 'FAULT',
+					message: 'Worker opening declaration is invalid or driver is unsupported',
+				})
+			} finally {
+				await worker.close()
+			}
+			expect(isRunning(requireValue(worker.child.pid))).toBe(false)
 		} finally {
-			await worker.close()
+			scratch.destroy()
 		}
-		expect(isRunning(requireValue(worker.child.pid))).toBe(false)
-	} finally {
-		scratch.destroy()
-	}
-}, 60000)
+	}, 60000)
 
-it('owns a grown continuation fixture and retains independent ancestor admission controls', async () => {
-	const library = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
-	const subject = await buildStudyLibrary(
-		library,
-		resolve('src/server/ollama/StudyOllamaTransport.ts'),
-	)
-	const fixture = await createStudyContinuationFixture(subject)
-	try {
-		expect(fixture.history.declaration.goals).toEqual(['write'])
-		expect(
-			parseJSON(requireValue(fixture.scratch.read('studies/files/scenarios/first.json'))),
-		).toMatchObject({ goals: [{ id: 'write' }, { id: 'recall' }] })
-		const refusals = buildStudyContinuationRefusals(fixture)
-		expect(refusals.map((row) => row.name)).toContain('content')
-		expect(refusals.map((row) => row.name)).toContain('configuration')
-		expect(
-			refusals.every(
-				(row) => row.original !== row.changed && fixture.scratch.read(row.path) === row.original,
-			),
-		).toBe(true)
-		const declared = await readStudyResult(
-			await retainStudyContinuationSource(fixture, 'declared', true, true),
+	it('owns a grown continuation fixture and retains independent ancestor admission controls', async () => {
+		const library = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
+		const subject = await buildStudyLibrary(
+			library,
+			resolve('src/server/ollama/StudyOllamaTransport.ts'),
 		)
-		if (declared.status !== 'sealed') throw new Error('Declared ancestor fixture did not seal')
-		expect(
-			(await readStudyExchanges(declared, fixture.history.declaration.trial)).declaration.procedure,
-		).toHaveLength(1)
-		expect(
-			(
-				await readStudyResult(
-					await retainStudyContinuationSource(fixture, 'interrupted', true, false, false),
-				)
-			).status,
-		).toBe('interrupted')
-		expect(
-			requireValue(
+		const fixture = await createStudyContinuationFixture(subject)
+		try {
+			expect(fixture.history.declaration.goals).toEqual(['write'])
+			expect(
+				parseJSON(requireValue(fixture.scratch.read('studies/files/scenarios/first.json'))),
+			).toMatchObject({ goals: [{ id: 'write' }, { id: 'recall' }] })
+			const refusals = buildStudyContinuationRefusals(fixture)
+			expect(refusals.map((row) => row.name)).toContain('content')
+			expect(refusals.map((row) => row.name)).toContain('configuration')
+			expect(
+				refusals.every(
+					(row) => row.original !== row.changed && fixture.scratch.read(row.path) === row.original,
+				),
+			).toBe(true)
+			const declared = await readStudyResult(
+				await retainStudyContinuationSource(fixture, 'declared', true, true),
+			)
+			if (declared.status !== 'sealed') throw new Error('Declared ancestor fixture did not seal')
+			expect(
+				(await readStudyExchanges(declared, fixture.history.declaration.trial)).declaration
+					.procedure,
+			).toHaveLength(1)
+			expect(
 				(
 					await readStudyResult(
-						await retainStudyContinuationSource(fixture, 'unrecorded', false, false),
+						await retainStudyContinuationSource(fixture, 'interrupted', true, false, false),
 					)
-				).manifest,
-			).record,
-		).toBeUndefined()
-	} finally {
-		await fixture.close()
-		library.destroy()
-	}
-	expect(fixture.scratch.has('baseline')).toBe(false)
-}, 120000)
+				).status,
+			).toBe('interrupted')
+			expect(
+				requireValue(
+					(
+						await readStudyResult(
+							await retainStudyContinuationSource(fixture, 'unrecorded', false, false),
+						)
+					).manifest,
+				).record,
+			).toBeUndefined()
+		} finally {
+			await fixture.close()
+			library.destroy()
+		}
+		expect(fixture.scratch.has('baseline')).toBe(false)
+	}, 120000)
 
-it('nests fixture packages beneath the consumer root and rewrites every selected entry', () => {
-	const scratch = createStudyConsumer()
-	try {
-		scratch.write(
-			'runtime/package.json',
-			JSON.stringify({ name: '@orkestrel/study', version: '1.0.0', type: 'module' }),
-		)
-		const entry = scratch.write('runtime/dist/bin/main.js', 'export const runtime = true\n')
-		const nested = nestStudyConsumer(scratch, entry)
-		const profile = parseStudyProfile(
-			parseJSON(scratch.read('studies/files/profiles/local.json') ?? ''),
-		)
-		expect(profile.roots[0]).toBe(scratch.path)
-		expect(profile.agent).toBe(join(scratch.path, 'node_modules/file-subject/dist/index.js'))
-		expect(profile.subject).toBe(profile.agent)
-		expect(nested).toBe(join(scratch.path, 'node_modules/@orkestrel/study/dist/bin/main.js'))
-		expect(readFileSync(nested, 'utf8')).toBe('export const runtime = true\n')
-	} finally {
-		scratch.destroy()
-	}
-})
-
-it('keeps two installed copies of one package name as distinct nested roots', () => {
-	const scratch = createStudyConsumer()
-	try {
-		const profile = parseStudyProfile(
-			parseJSON(scratch.read('studies/files/profiles/local.json') ?? ''),
-		)
-		const copies = [
-			'installed/node_modules/@orkestrel/shared',
-			'installed/node_modules/@orkestrel/outer/node_modules/@orkestrel/shared',
-		].map((path) => {
+	it('nests fixture packages beneath the consumer root and rewrites every selected entry', () => {
+		const scratch = createStudyConsumer()
+		try {
 			scratch.write(
-				`${path}/package.json`,
-				JSON.stringify({ name: '@orkestrel/shared', version: '1.0.0', type: 'module' }),
+				'runtime/package.json',
+				JSON.stringify({ name: '@orkestrel/study', version: '1.0.0', type: 'module' }),
 			)
-			scratch.write(`${path}/dist/index.js`, `export const path = ${JSON.stringify(path)}\n`)
-			return join(scratch.path, path)
-		})
-		scratch.write(
-			'studies/files/profiles/local.json',
-			JSON.stringify({ ...profile, roots: [...profile.roots, ...copies] }),
-		)
-		scratch.write(
-			'runtime/package.json',
-			JSON.stringify({ name: '@orkestrel/study', version: '1.0.0', type: 'module' }),
-		)
-		nestStudyConsumer(scratch, scratch.write('runtime/dist/bin/main.js', 'export {}\n'))
-		const nested = parseStudyProfile(
-			parseJSON(scratch.read('studies/files/profiles/local.json') ?? ''),
-		)
-		const inner = join(scratch.path, 'node_modules/@orkestrel/outer/node_modules/@orkestrel/shared')
-		expect(nested.roots).toContain(join(scratch.path, 'node_modules/@orkestrel/shared'))
-		expect(nested.roots).toContain(inner)
-		expect(readFileSync(join(inner, 'dist/index.js'), 'utf8')).toContain('@orkestrel/outer')
-	} finally {
-		scratch.destroy()
-	}
-})
+			const entry = scratch.write('runtime/dist/bin/main.js', 'export const runtime = true\n')
+			const nested = nestStudyConsumer(scratch, entry)
+			const profile = parseStudyProfile(
+				parseJSON(scratch.read('studies/files/profiles/local.json') ?? ''),
+			)
+			expect(profile.roots[0]).toBe(scratch.path)
+			expect(profile.agent).toBe(join(scratch.path, 'node_modules/file-subject/dist/index.js'))
+			expect(profile.subject).toBe(profile.agent)
+			expect(nested).toBe(join(scratch.path, 'node_modules/@orkestrel/study/dist/bin/main.js'))
+			expect(readFileSync(nested, 'utf8')).toBe('export const runtime = true\n')
+		} finally {
+			scratch.destroy()
+		}
+	})
 
-it('owns a sealed replay fixture and removes its resources on close', async () => {
-	const fixture = await createStudyReplayFixture()
-	try {
-		expect(fixture.scratch.has('baseline/seal.json')).toBe(true)
-		expect(fixture.history.declaration.trial).toBe(fixture.result.manifest.schedule[0]?.id)
-		expect(fixture.server.requests.length).toBe(fixture.history.completion.count)
-	} finally {
-		await fixture.close()
-	}
-	expect(existsSync(fixture.scratch.path)).toBe(false)
-}, 120000)
+	it('keeps two installed copies of one package name as distinct nested roots', () => {
+		const scratch = createStudyConsumer()
+		try {
+			const profile = parseStudyProfile(
+				parseJSON(scratch.read('studies/files/profiles/local.json') ?? ''),
+			)
+			const copies = [
+				'installed/node_modules/@orkestrel/shared',
+				'installed/node_modules/@orkestrel/outer/node_modules/@orkestrel/shared',
+			].map((path) => {
+				scratch.write(
+					`${path}/package.json`,
+					JSON.stringify({ name: '@orkestrel/shared', version: '1.0.0', type: 'module' }),
+				)
+				scratch.write(`${path}/dist/index.js`, `export const path = ${JSON.stringify(path)}\n`)
+				return join(scratch.path, path)
+			})
+			scratch.write(
+				'studies/files/profiles/local.json',
+				JSON.stringify({ ...profile, roots: [...profile.roots, ...copies] }),
+			)
+			scratch.write(
+				'runtime/package.json',
+				JSON.stringify({ name: '@orkestrel/study', version: '1.0.0', type: 'module' }),
+			)
+			nestStudyConsumer(scratch, scratch.write('runtime/dist/bin/main.js', 'export {}\n'))
+			const nested = parseStudyProfile(
+				parseJSON(scratch.read('studies/files/profiles/local.json') ?? ''),
+			)
+			const inner = join(
+				scratch.path,
+				'node_modules/@orkestrel/outer/node_modules/@orkestrel/shared',
+			)
+			expect(nested.roots).toContain(join(scratch.path, 'node_modules/@orkestrel/shared'))
+			expect(nested.roots).toContain(inner)
+			expect(readFileSync(join(inner, 'dist/index.js'), 'utf8')).toContain('@orkestrel/outer')
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('owns a sealed replay fixture and removes its resources on close', async () => {
+		const fixture = await createStudyReplayFixture()
+		try {
+			expect(fixture.scratch.has('baseline/seal.json')).toBe(true)
+			expect(fixture.history.declaration.trial).toBe(fixture.result.manifest.schedule[0]?.id)
+			expect(fixture.server.requests.length).toBe(fixture.history.completion.count)
+		} finally {
+			await fixture.close()
+		}
+		expect(existsSync(fixture.scratch.path)).toBe(false)
+	}, 120000)
+})
 
 describe('sealed exchange fixtures', () => {
 	it('retains independent Unicode bytes, complete pairing and precise malformed controls', () => {
@@ -314,39 +405,41 @@ describe('sealed exchange fixtures', () => {
 	})
 })
 
-it('constructs foreign branded budget readings and an unbranded control', () => {
-	const context = { id: 'foreign-negative', max: -1, consumed: -0.5 }
-	const error = createForeignBudgetError(context)
-	expect(isBudgetError(error)).toBe(true)
-	expect(error).not.toBeInstanceOf(BudgetError)
-	expect(error.context).toEqual(context)
-	expect(createForeignBudgetError().context).toEqual({ id: 'foreign', max: 1, consumed: 2 })
-	const lookalike = createBudgetLookalike()
-	expect(lookalike).toMatchObject({ name: 'BudgetError', code: 'exhaust' })
-	expect(isBudgetError(lookalike)).toBe(false)
-})
+describe('study budget and closure fixtures', () => {
+	it('constructs foreign branded budget readings and an unbranded control', () => {
+		const context = { id: 'foreign-negative', max: -1, consumed: -0.5 }
+		const error = createForeignBudgetError(context)
+		expect(isBudgetError(error)).toBe(true)
+		expect(error).not.toBeInstanceOf(BudgetError)
+		expect(error.context).toEqual(context)
+		expect(createForeignBudgetError().context).toEqual({ id: 'foreign', max: 1, consumed: 2 })
+		const lookalike = createBudgetLookalike()
+		expect(lookalike).toMatchObject({ name: 'BudgetError', code: 'exhaust' })
+		expect(isBudgetError(lookalike)).toBe(false)
+	})
 
-it('selects closure packages and separate source and exact Unicode asset fixtures', () => {
-	const scratch = createScratch({ files: ARTIFACT_CLOSURE_FILES })
-	try {
-		const options = buildArtifactClosureOptions(scratch)
-		expect(options.roots).toEqual(
-			['subject', 'subject/node_modules/same-name', 'subject/node_modules/provider'].map((path) =>
-				join(scratch.path, path),
-			),
-		)
-		expect(options.entries).toEqual(
-			['subject/dist/index.js', 'subject/node_modules/provider/dist/index.js'].map((path) =>
-				join(scratch.path, path),
-			),
-		)
-		expect(options.source?.entry).toBe(join(scratch.path, 'subject/studies/adapter/index.ts'))
-		for (const asset of options.assets ?? [])
-			expect(scratch.read(asset)).toBe('\ufeffline\r\n\ud83d\ude00 ')
-		expect(options.assets).toHaveLength(1)
-	} finally {
-		scratch.destroy()
-	}
+	it('selects closure packages and separate source and exact Unicode asset fixtures', () => {
+		const scratch = createScratch({ files: ARTIFACT_CLOSURE_FILES })
+		try {
+			const options = buildArtifactClosureOptions(scratch)
+			expect(options.roots).toEqual(
+				['subject', 'subject/node_modules/same-name', 'subject/node_modules/provider'].map((path) =>
+					join(scratch.path, path),
+				),
+			)
+			expect(options.entries).toEqual(
+				['subject/dist/index.js', 'subject/node_modules/provider/dist/index.js'].map((path) =>
+					join(scratch.path, path),
+				),
+			)
+			expect(options.source?.entry).toBe(join(scratch.path, 'subject/studies/adapter/index.ts'))
+			for (const asset of options.assets ?? [])
+				expect(scratch.read(asset)).toBe('\ufeffline\r\n\ud83d\ude00 ')
+			expect(options.assets).toHaveLength(1)
+		} finally {
+			scratch.destroy()
+		}
+	})
 })
 
 describe('study server fixtures', () => {
@@ -1225,83 +1318,87 @@ describe('Ollama recording fixtures', () => {
 	})
 })
 
-it('builds a daemon consumer, an updated executable and session options without starting the daemon and rejects malformed declarations at load', async () => {
-	const fixture = await createStudyDaemonFixture()
-	try {
-		expect(fixture.scratch.has('daemon.pid')).toBe(false)
-		expect(fixture.scratch.has('daemon-requests.jsonl')).toBe(false)
-		const executable = createStudyDaemonExecutable(fixture.scratch, 'next')
-		expect(realpathSync(executable)).toBe(executable)
-		expect(readFileSync(executable).equals(readFileSync(process.execPath))).toBe(false)
-		expect(execFileSync(executable, ['--version']).toString().trim()).toBe(process.version)
-		const replaced = buildStudyDaemonSessionOptions(fixture, executable, 'shell')
-		expect(replaced.profile).not.toHaveProperty('record')
-		expect(replaced.workspace).toBe(fixture.scratch.path)
-		expect(replaced.profile.provider?.daemon).toMatchObject({
-			executable,
-			environment: { STUDY_DAEMON_MODE: 'normal', STUDY_DAEMON_REPLACE: 'shell' },
-		})
-		expect(
-			buildStudyDaemonSessionOptions(fixture, executable).profile.provider?.daemon?.environment,
-		).not.toHaveProperty('STUDY_DAEMON_REPLACE')
-		expect(fixture.scratch.has('daemon.pid')).toBe(false)
-		expect(fixture.profile.provider?.url).toBe(fixture.url)
-		expect(fixture.profile.provider?.daemon?.models.map((model) => model.name)).toEqual([
-			'model',
-			'judge',
-		])
-		const profile = parseJSON(fixture.scratch.read('studies/files/profiles/local.json') ?? '')
-		if (!isRecord(profile) || !isRecord(profile.provider) || !isRecord(profile.provider.daemon))
-			throw new Error('Missing fixture declaration')
-		expect(profile.provider.daemon).not.toHaveProperty('digest')
-		const provider = fixture.profile.provider
-		if (provider === undefined) throw new Error('Missing daemon provider')
-		for (const candidate of buildStudyDaemonRefusals(provider))
-			expect(() => parseStudyProfile({ ...profile, provider: candidate })).toThrow(
-				/Invalid.*profile/,
-			)
-	} finally {
-		await fixture.close()
-	}
-})
+describe('study daemon and selection fixtures', () => {
+	it('builds a daemon consumer, an updated executable and session options without starting the daemon and rejects malformed declarations at load', async () => {
+		const fixture = await createStudyDaemonFixture()
+		try {
+			expect(fixture.scratch.has('daemon.pid')).toBe(false)
+			expect(fixture.scratch.has('daemon-requests.jsonl')).toBe(false)
+			const executable = createStudyDaemonExecutable(fixture.scratch, 'next')
+			expect(realpathSync(executable)).toBe(executable)
+			expect(readFileSync(executable).equals(readFileSync(process.execPath))).toBe(false)
+			expect(execFileSync(executable, ['--version']).toString().trim()).toBe(process.version)
+			const replaced = buildStudyDaemonSessionOptions(fixture, executable, 'shell')
+			expect(replaced.profile).not.toHaveProperty('record')
+			expect(replaced.workspace).toBe(fixture.scratch.path)
+			expect(replaced.profile.provider?.daemon).toMatchObject({
+				executable,
+				environment: { STUDY_DAEMON_MODE: 'normal', STUDY_DAEMON_REPLACE: 'shell' },
+			})
+			expect(
+				buildStudyDaemonSessionOptions(fixture, executable).profile.provider?.daemon?.environment,
+			).not.toHaveProperty('STUDY_DAEMON_REPLACE')
+			expect(fixture.scratch.has('daemon.pid')).toBe(false)
+			expect(fixture.profile.provider?.url).toBe(fixture.url)
+			expect(fixture.profile.provider?.daemon?.models.map((model) => model.name)).toEqual([
+				'model',
+				'judge',
+			])
+			const profile = parseJSON(fixture.scratch.read('studies/files/profiles/local.json') ?? '')
+			if (!isRecord(profile) || !isRecord(profile.provider) || !isRecord(profile.provider.daemon))
+				throw new Error('Missing fixture declaration')
+			expect(profile.provider.daemon).not.toHaveProperty('digest')
+			const provider = fixture.profile.provider
+			if (provider === undefined) throw new Error('Missing daemon provider')
+			for (const candidate of buildStudyDaemonRefusals(provider))
+				expect(() => parseStudyProfile({ ...profile, provider: candidate })).toThrow(
+					/Invalid.*profile/,
+				)
+		} finally {
+			await fixture.close()
+		}
+	})
 
-it('writes a selection consumer whose arms set the schedule and builds its refusal rows', () => {
-	const scratch = createStudyConsumer((consumer) =>
-		writeStudySelectionConsumer(consumer, ['small', 'large']),
-	)
-	try {
-		expect(parseJSON(requireValue(scratch.read('studies/selection/study.json')))).toMatchObject({
-			name: 'selection',
-			purpose: 'mechanism',
-			driver: 'segments',
-			arms: ['small', 'large'],
-			order: [['small', 'large']],
-		})
-		const scenario = parseJSON(requireValue(scratch.read('studies/segments/scenarios/first.json')))
-		expect(scenario).toMatchObject({
-			id: 'first',
-			goals: STUDY_SELECTION_GOALS.map((goal) => ({ id: goal, input: goal })),
-		})
-		const rubric = parseJSON(requireValue(scratch.read(STUDY_SELECTION_RUBRIC)))
-		expect(isRecord(rubric) && isArray(rubric.criteria) ? rubric.criteria.length : 0).toBe(8)
-		expect(scratch.read('studies/segments/index.ts')).toContain(STUDY_SELECTION_LOG)
-		expect(readStudySelectionOpens(scratch)).toEqual([])
-		scratch.write(STUDY_SELECTION_LOG, '{"trial":"r1-s1-a1","seed":null}\n')
-		expect(readStudySelectionOpens(scratch)).toEqual([{ trial: 'r1-s1-a1', seed: null }])
-		const sources = { sealed: 'a', tampered: 'b', unsealed: 'c', other: 'd' }
-		const refusals = buildStudySelectionRefusals(sources, 'e'.repeat(64))
-		expect(refusals.map((refusal) => refusal.code)).toContain('CUSTODY')
-		expect(refusals.at(-1)?.tokens).toEqual([
-			'--trial',
-			'r1-s1-a1',
-			'--seed',
-			'd:r1-s1-a1:g2',
-			'--expected',
-			'e'.repeat(64),
-		])
-	} finally {
-		scratch.destroy()
-	}
+	it('writes a selection consumer whose arms set the schedule and builds its refusal rows', () => {
+		const scratch = createStudyConsumer((consumer) =>
+			writeStudySelectionConsumer(consumer, ['small', 'large']),
+		)
+		try {
+			expect(parseJSON(requireValue(scratch.read('studies/selection/study.json')))).toMatchObject({
+				name: 'selection',
+				purpose: 'mechanism',
+				driver: 'segments',
+				arms: ['small', 'large'],
+				order: [['small', 'large']],
+			})
+			const scenario = parseJSON(
+				requireValue(scratch.read('studies/segments/scenarios/first.json')),
+			)
+			expect(scenario).toMatchObject({
+				id: 'first',
+				goals: STUDY_SELECTION_GOALS.map((goal) => ({ id: goal, input: goal })),
+			})
+			const rubric = parseJSON(requireValue(scratch.read(STUDY_SELECTION_RUBRIC)))
+			expect(isRecord(rubric) && isArray(rubric.criteria) ? rubric.criteria.length : 0).toBe(8)
+			expect(scratch.read('studies/segments/index.ts')).toContain(STUDY_SELECTION_LOG)
+			expect(readStudySelectionOpens(scratch)).toEqual([])
+			scratch.write(STUDY_SELECTION_LOG, '{"trial":"r1-s1-a1","seed":null}\n')
+			expect(readStudySelectionOpens(scratch)).toEqual([{ trial: 'r1-s1-a1', seed: null }])
+			const sources = { sealed: 'a', tampered: 'b', unsealed: 'c', other: 'd' }
+			const refusals = buildStudySelectionRefusals(sources, 'e'.repeat(64))
+			expect(refusals.map((refusal) => refusal.code)).toContain('CUSTODY')
+			expect(refusals.at(-1)?.tokens).toEqual([
+				'--trial',
+				'r1-s1-a1',
+				'--seed',
+				'd:r1-s1-a1:g2',
+				'--expected',
+				'e'.repeat(64),
+			])
+		} finally {
+			scratch.destroy()
+		}
+	})
 })
 
 describe('scanStudyParticiples', () => {
@@ -1424,5 +1521,366 @@ describe('scanStudyParticiples', () => {
 			]),
 		)
 		expect(scanStudyParticiples(sources, STUDY_PARTICIPLES_ALLOWED)).toEqual([])
+	})
+})
+
+describe('study closure, task, custody, and grading helpers', () => {
+	it('builds a real closure fixture with three frozen publications and a sealed capacity result', async () => {
+		const fixture = await createStudyClosureFixture()
+		try {
+			expect(fixture.first.target).toBe('assessment')
+			expect(fixture.second.target).toBe('assessment')
+			expect(fixture.quality.target).toBe('quality')
+			expect(fixture.capacity.status).toBe('sealed')
+			expect(readStudySealDigests(fixture.capacity).length).toBe(fixture.capacity.seal.files.length)
+		} finally {
+			await fixture.close()
+		}
+	}, 120000)
+
+	it('builds task requests, marker adapters, bundle fixtures, and finite task fixtures', async () => {
+		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
+		try {
+			const request = buildStudyTaskRequest()
+			expect(request.operation).toBe('validate')
+			const marker = writeStudyMarkerAdapter(scratch, 'marker-adapter')
+			expect(existsSync(marker.adapter)).toBe(true)
+			expect(existsSync(marker.marker)).toBe(false)
+			const entry = await buildStudyCLI(scratch)
+			const bundle = buildStudyBundleFixture(scratch, entry, marker.adapter)
+			expect(bundle.roots).toEqual([join(scratch.path, 'bundle')])
+			expect(bundle.manifest.identity.agent).toBe(bundle.manifest.identity.subject)
+			const fixture = createStudyTaskFixture(scratch, 'valid', 5000)
+			const outcome = await fixture.task.execute(request, new AbortController().signal)
+			expect(outcome.value).toBe(true)
+			expect(existsSync(join(scratch.path, fixture.pid))).toBe(true)
+			const interruptor = writeStudyInterruptor(scratch, resolve('src/server/index.ts'), entry, [
+				'--help',
+			])
+			expect(readFileSync(interruptor, 'utf8')).toContain('StudyLauncher')
+		} finally {
+			scratch.destroy()
+		}
+	}, 60000)
+
+	it('owns an accounting peer channel and reads its usage evidence before closing', async () => {
+		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
+		try {
+			const peer = await createStudyAccountingPeer(scratch)
+			const channel = new StudyChannel({
+				endpoint: peer.child,
+				handle: async () => true,
+				abort: () => undefined,
+			})
+			try {
+				await channel.request('admit', {
+					id: 't1',
+					charge: { role: 'agent', tokens: 1, bytes: 8 },
+				})
+				await channel.request('finish', {
+					id: 't1',
+					usage: { role: 'agent', calls: 1, tokens: 1, bytes: 8, duration: 0 },
+				})
+				const evidence = await channel.request('evidence', null)
+				expect(evidence).toMatchObject({ pending: 0, operations: ['admit', 'finish'] })
+			} finally {
+				await peer.close()
+			}
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('builds wire rows, history manifests, attempts, adjudications, report results, and grades', async () => {
+		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
+		try {
+			const wire = buildStudyWireRow('agent', 120, 0)
+			expect(wire.event).toBe('wire')
+			const run = requireValue(STUDY_HISTORY_RUNS[0])
+			const manifest = buildStudyHistoryManifest(run)
+			expect(manifest.id).toBe(run.result)
+			const attemptBuilder = buildStudyHistoryAttempt(run)
+			const firstTrial = requireValue(manifest.schedule[0])
+			const builtAttempt = attemptBuilder(manifest, firstTrial)
+			expect(builtAttempt.duration).toBe(run.duration)
+			const sealed = await retainStudyFixture(join(scratch.path, 'sealed'))
+			const readAdjudication = await readStudyAdjudication(sealed)
+			expect(readAdjudication.manifest.id).toBe(sealed.manifest.id)
+			const synthetic = buildStudyAdjudication()
+			const report = buildStudyReportResult(synthetic.attempts)
+			expect(report.status).toBe('sealed')
+			const attemptGrade = createStudyAttemptGrade()
+			const rowGrade = createStudyRowGrade()
+			const criterion = requireValue(synthetic.rubric.criteria[0])
+			const trial = requireValue(synthetic.manifest.schedule[0])
+			const attempt = requireValue(synthetic.attempts[0])
+			expect(attemptGrade({ criterion, trial, attempt, evidence: [] }).method).toBe(
+				criterion.method,
+			)
+			expect(
+				rowGrade({
+					criterion: { ...criterion, assertion: { observation: 'saved', equals: 'remember' } },
+					trial,
+					attempt,
+					evidence: [{ event: 'saved', goal: criterion.goal, value: 'remember' }],
+				}).verdict,
+			).toBe('achieved')
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('study install, ollama, mcp, and distribution helpers', () => {
+	it('writes install consumer mutations, dependencies, and refusal fixtures', () => {
+		const scratch = createScratch()
+		try {
+			writeStudyInstallConsumer(scratch)
+			writeStudyInstallProfile(scratch, { timeout: 2500 })
+			writeStudyInstallDependency(scratch, true)
+			writeStudyRefusalConsumer(scratch)
+			const files = collectStudyInstallFiles(scratch.path)
+			expect(files).toContain('package.json')
+			expect(files).toContain('studies/ungraded/study.json')
+			expect(files).toContain('node_modules/dep/package.json')
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('creates a real install fixture with reply entries and a recording installer', async () => {
+		const fixture = await createStudyInstallFixture()
+		try {
+			const replyEntry = writeStudyReplyEntry(fixture.install, 'probe', 'probe-reply')
+			expect(existsSync(replyEntry)).toBe(true)
+			const calls = createRecorder<readonly [readonly string[], number | undefined]>()
+			const recorder = new StudyInstallRecorder(
+				{ root: fixture.install.root, entry: fixture.install.entry },
+				calls,
+			)
+			const result = await recorder.execute(['--version'])
+			expect(result.code).toBe(0)
+			expect(calls.calls.length).toBe(1)
+		} finally {
+			fixture.scratch.destroy()
+		}
+	}, 120000)
+
+	it('builds ollama transport fixtures, strict roles, disk fixtures, and providers', async () => {
+		const options = buildOllamaTransportOptions('http://127.0.0.1:1')
+		expect(options.roles.judge?.length).toBe(true)
+		const roles = buildOllamaStrictRoles()
+		expect(roles.agent.strict).toBe(true)
+		mutateStrictRoleAxis(roles, 'strict flag')
+		expect(roles.agent.strict).toBe(false)
+		mutateStrictRoleAxis(roles, 'model')
+		expect(roles.agent.model).toBe('judge')
+		mutateStrictRoleAxis(roles, 'nested options')
+		expect(roles.agent.options.num_predict).toBe(1)
+		mutateStrictRoleAxis(roles, 'role')
+		expect(roles.agent).toBeUndefined()
+		const disk = await createOllamaDiskFixture(true)
+		try {
+			expect(disk.sink).toBeDefined()
+		} finally {
+			await disk.close()
+		}
+		const transportFixture = await createOllamaTransportFixture([
+			{
+				path: '/api/chat',
+				status: 200,
+				body: '{"message":{"role":"assistant","content":"ok"},"done":true}',
+				chunks: [Buffer.from('{"message":{"role":"assistant","content":"ok"},"done":true}')],
+			},
+		])
+		try {
+			const provider = createOllamaTransportProvider(
+				transportFixture.transport,
+				transportFixture.server.url,
+			)
+			expect(provider.name).toBe('ollama')
+		} finally {
+			await transportFixture.close()
+		}
+	})
+
+	it('writes mcp studies and drives distribution check boundaries over synthetic stages', () => {
+		const scratch = createScratch()
+		try {
+			writeStudyMCP(scratch, 'http://127.0.0.1:9000/mcp', 'http://127.0.0.1:9001')
+			expect(scratch.read('studies/orders/study.json')).toContain('"driver":"mcp"')
+			const consumer = join(scratch.path, 'consumer')
+			const installed = join(consumer, 'node_modules', '@orkestrel', 'study')
+			mkdirSync(join(installed, 'dist'), { recursive: true })
+			writeFileSync(join(consumer, 'package.json'), '{"name":"consumer","private":true}\n')
+			writeFileSync(join(installed, 'package.json'), '{"name":"@orkestrel/study"}\n')
+			const stage: DistributionStage = {
+				consumer,
+				installed,
+				archives: [],
+				entries: [],
+				subpaths: ['.'],
+				undeclared: [],
+				excluded: [],
+				targets: [],
+			}
+			expect(() => readStudyDistributionCore(stage)).toThrow('ERR_MODULE_NOT_FOUND')
+			expect(() => readStudyDistributionVersion(stage)).toThrow(
+				'The installed manifest declares no version',
+			)
+			expect(checkStudyDistributionControl(stage)).toEqual([])
+			expect(() => readStudyDistributionErrors(stage)).toThrow('ERR_MODULE_NOT_FOUND')
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('study artifact, channel, progress, label, keyed replay, and mutation helpers', () => {
+	it('provides unreadable artifact getters, channel option handlers, and derived errors', async () => {
+		const unreadable = createUnreadableArtifactDestination()
+		expect(() => Reflect.get(unreadable, 'destination')).toThrow('unreadable')
+		const recorder = createRecorder<readonly [string]>()
+		const directHandler = createStudyChannelHandler((operation) => recorder.handler(operation))
+		await expect(directHandler('ping')).resolves.toBe(true)
+		const channelOptions = createStudyChannelOptions(process, (operation) =>
+			recorder.handler(operation),
+		)
+		expect(typeof channelOptions.handle).toBe('function')
+		expect(recorder.calls).toEqual([['ping']])
+		const derived = new DerivedArtifactError()
+		expect(isArtifactError(derived)).toBe(true)
+		expect(derived.name).toBe('DerivedArtifactError')
+		expect(StudyChannel.name).toBe('StudyChannel')
+	})
+
+	it('builds progress manifests, rows, results, padded copies, and disk fixtures', async () => {
+		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
+		try {
+			const rows = buildStudyProgressRows('g1', 0)
+			expect(rows.length).toBe(6)
+			const manifest = buildStudyProgressManifest(['g1'])
+			expect(manifest.definition.arms).toEqual(['large', 'small'])
+			const trial = requireValue(manifest.schedule[0])
+			const writtenBytes = await writeStudyProgressResult(join(scratch.path, 'live'), manifest, {
+				[trial.id]: rows,
+			})
+			expect(writtenBytes).toBeGreaterThan(0)
+			const sealed = await retainStudyFixture(join(scratch.path, 'source'))
+			const padded = await retainStudyPaddedResult(join(scratch.path, 'padded'), sealed, 1)
+			expect(padded.status).toBe('sealed')
+			const fixture = await writeStudyProgressFixture(join(scratch.path, 'progress'))
+			expect(fixture.manifest.scenarios[0]?.goals.length).toBe(STUDY_PROGRESS_SCALE.goals)
+			expect(fixture.bytes).toBeGreaterThan(0)
+		} finally {
+			scratch.destroy()
+		}
+	}, 60000)
+
+	it('extracts declared names, builds label fixtures, keyed histories, and restores env', async () => {
+		expect(extractStudyDeclaredNames('export function readGoal(input: string): void {}')).toEqual([
+			{ name: 'readGoal', index: 16 },
+			{ name: 'input', index: 25 },
+		])
+		expect(partitionStudyLabel({ trial: 't1', criterion: 'first-read-work' })).toEqual({
+			goal: 'read',
+			class: 'work',
+		})
+		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
+		try {
+			const labelFixture = await createStudyLabelFixture(scratch)
+			expect(labelFixture.segment.result).toBe(labelFixture.result.seal.id)
+			const labelMap = buildStudyLabelMap(['work', 'completion'])
+			expect(labelMap.links.length).toBe(2)
+			const answers = buildStudyLabelAnswers(['achieved', 'unsuccessful'])
+			expect(answers.length).toBe(2)
+			const keyed = buildStudyKeyedHistory(['agent', 'judge'], ['reply-a', 'reply-b'])
+			expect(keyed.exchanges.length).toBe(8)
+			expect(keyed.exchanges.some((pair) => pair.attempt.role === 'judge')).toBe(true)
+			const previous = process.env.STUDY_HELPER_ENV
+			restoreStudyEnvironment('STUDY_HELPER_ENV', 'configured')
+			expect(process.env.STUDY_HELPER_ENV).toBe('configured')
+			restoreStudyEnvironment('STUDY_HELPER_ENV', previous)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('applies custody mutations, admission scenario steps, and dispatch mutations', async () => {
+		const scratch = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')
+		try {
+			const sealed = await retainStudyFixture(join(scratch.path, 'custody'))
+			const trial = requireValue(sealed.manifest.schedule[0])
+			await applyStudyCustodyMutation(sealed, trial, 'extra')
+			expect(existsSync(join(sealed.directory, 'execution', 'foreign.json'))).toBe(true)
+			const recording = await createOpenOllamaRecordingFixture()
+			try {
+				await prepareOpenAdmissionScenario(recording, 'after-postflight')
+				expect(recording.transport).toBeDefined()
+			} finally {
+				await recording.close()
+			}
+			const url = new URL('http://127.0.0.1:8080/api/chat')
+			const headers = new Headers()
+			const init: RequestInit = { method: 'POST', body: STUDY_OLLAMA_CHAT_BODY }
+			const dispatch = { id: 1, revision: 'a'.repeat(64) }
+			mutateDispatchAxis(url, headers, init, dispatch, 'path')
+			expect(url.pathname).toBe('/outside')
+			mutateDispatchAxis(url, headers, init, dispatch, 'origin')
+			expect(url.port).toBe('1')
+			mutateDispatchAxis(url, headers, init, dispatch, 'body')
+			expect(init.body).toContain('"judge"')
+			mutateDispatchAxis(url, headers, init, dispatch, 'headers')
+			expect(headers.get('x-study-owned')).toBe('changed')
+			mutateDispatchAxis(url, headers, init, dispatch, 'dispatch')
+			expect(dispatch.id).toBe(99)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('drives custody, request, and keyed replay matrix observers and contexts directly', async () => {
+		const custody = buildStudyCustodyMatrixContext()
+		expect(custody).toBeInstanceOf(StudyCustodyMatrixContext)
+		try {
+			await arrangeStudyCustodyContext(custody, 'new')
+			await actStudyCustodyContext(custody, 'create')
+			await assertStudyCustodyContext(custody, 'ready')
+			expect(custody.outcome).toBe('accepted')
+		} finally {
+			await destroyStudyCustodyContext(custody)
+		}
+		const custodySubject = { from: 'new', event: 'create', readiness: 'incomplete', fault: 'clear' }
+		expect(await observeCustodyLifecycleCase(custodySubject)).toMatchObject({
+			observed: { to: 'ready', outcome: 'accepted' },
+		})
+		expect(await observeCustodyLifecycleCases([custodySubject])).toHaveLength(1)
+		expect(buildCustodyLifecycleScenarios()).toHaveLength(21)
+
+		const request = buildStudyRequestMatrixContext()
+		expect(request).toBeInstanceOf(StudyRequestMatrixContext)
+		arrangeStudyRequestContext(request, 'open')
+		actStudyRequestContext(request, 'finish')
+		assertStudyRequestContext(request, 'settled')
+		expect(request.outcome).toBe('accepted')
+		const requestSubject = { from: 'open', event: 'finish', usage: 'valid', budget: 'within' }
+		expect(observeRequestSettlementCase(requestSubject)).toMatchObject({
+			observed: { to: 'settled', outcome: 'accepted', cause: 'clear' },
+		})
+		expect(observeRequestSettlementCases([requestSubject])).toHaveLength(1)
+		expect(buildRequestSettlementScenarios()).toHaveLength(9)
+
+		const replaySubject = {
+			closed: 'open',
+			fault: 'clear',
+			role: 'listed',
+			origin: 'match',
+			hit: 'recorded',
+			live: 'absent',
+		}
+		expect(await observeKeyedReplayCase(replaySubject)).toMatchObject({
+			observed: { disposition: 'serve-recorded', source: 'replay' },
+		})
+		expect(await observeKeyedReplayCases([replaySubject])).toHaveLength(1)
 	})
 })

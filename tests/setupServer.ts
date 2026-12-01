@@ -2,7 +2,13 @@ import type { AgentResult, ProviderInterface } from '@orkestrel/agent'
 import type { BudgetError, BudgetErrorContext } from '@orkestrel/budget'
 import type { JSONValue } from '@orkestrel/contract'
 import type { OllamaFixtureInterface } from '@orkestrel/ollama/server'
-import type { RecorderInterface } from '@orkestrel/test'
+import type {
+	MatrixCase,
+	MatrixSubject,
+	MatrixTransitionOptions,
+	RecorderInterface,
+	StateScenario,
+} from '@orkestrel/test'
 import type { ScratchInterface } from '@orkestrel/test/server'
 import type { ChildProcess } from 'node:child_process'
 import type { FileHandle } from 'node:fs/promises'
@@ -62,6 +68,7 @@ import type {
 	StudyTaskRequest,
 } from '../src/server/processes/types.js'
 import type {
+	StudyCustodyPhase,
 	StudyExchangeDeclaration,
 	StudyExchangeHistory,
 	StudyExchangeIdentity,
@@ -86,12 +93,16 @@ import { createServer } from 'node:http'
 import { createServer as createPortServer } from 'node:net'
 import { ArtifactError } from '../src/server/artifacts/errors.js'
 import { StudyOllamaExchange } from '../src/server/ollama/StudyOllamaExchange.js'
+import { StudyOllamaKeyedReplay } from '../src/server/ollama/StudyOllamaKeyedReplay.js'
 import { StudyOllamaTransport } from '../src/server/ollama/StudyOllamaTransport.js'
+import { StudyControl } from '../src/core/engines/StudyControl.js'
+import { StudyRequest } from '../src/core/engines/StudyRequest.js'
 import { buildStudyOllamaBytes } from '../src/server/ollama/helpers.js'
 import {
 	buildCompactCustodyManifest,
 	buildCustodyAttempt,
 	buildCustodyManifest,
+	buildStudyCapacityManifest,
 	buildStudyRubric,
 	buildStudyDefinition,
 	buildStudyProfile,
@@ -129,13 +140,14 @@ import {
 	appendFileSync,
 	copyFileSync,
 	cpSync,
+	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
 	realpathSync,
 	writeFileSync,
 } from 'node:fs'
-import { mkdir, open as openFile, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, open as openFile, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { createRequire, isBuiltin } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -6114,4 +6126,994 @@ export function buildStudyKeyedHistory(
 				: []
 		}),
 	}
+}
+
+/** Restores or removes an environment variable on `process.env`.
+ * @param key - The environment variable name.
+ * @param value - The prior string value, or `undefined` to delete it.
+ */
+export function restoreStudyEnvironment(key: string, value: string | undefined): void {
+	if (value === undefined) Reflect.deleteProperty(process.env, key)
+	else Reflect.set(process.env, key, value)
+}
+
+/** Applies one named custody corruption mutation to a sealed result directory.
+ * @param result - The sealed result fixture to mutate on disk.
+ * @param trial - The first scheduled trial of the result.
+ * @param mutation - The named mutation to apply.
+ */
+export async function applyStudyCustodyMutation(
+	result: StudySealedResult,
+	trial: StudyTrial,
+	mutation: string,
+): Promise<void> {
+	const attempt = join(result.directory, 'execution', 'trials', trial.id, 'attempt.json')
+	if (mutation === 'tampered') await appendFile(attempt, ' ')
+	else if (mutation === 'missing') await rm(attempt)
+	else if (mutation === 'extra')
+		await writeFile(join(result.directory, 'execution', 'foreign.json'), '{}')
+	else if (mutation === 'extra-directory')
+		await mkdir(join(result.directory, 'execution', 'foreign'))
+	else if (mutation === 'wrong-horizon')
+		await writeFile(
+			attempt,
+			encodeStudyJSON({ ...buildCustodyAttempt(result.manifest, trial), observations: [] }),
+		)
+	else if (mutation === 'partial-evidence')
+		await appendFile(join(result.directory, 'execution', 'trials', trial.id, 'evidence.jsonl'), '{')
+	else throw new Error(`Unsupported custody mutation: ${mutation}`)
+}
+
+/** Advances an open Ollama recording fixture to the boundary required by an admission scenario.
+ * @param fixture - The open recording fixture.
+ * @param scenario - The admission scenario name.
+ */
+export async function prepareOpenAdmissionScenario(
+	fixture: OllamaRecordingFixture,
+	scenario: string,
+): Promise<void> {
+	if (scenario !== 'before-preflight' && scenario !== 'preflight-goal')
+		await fixture.transport.verify()
+	if (scenario === 'after-postflight') await fixture.transport.verify()
+	if (scenario === 'outside-goal' || scenario === 'backward-goal') {
+		fixture.transport.clear()
+		fixture.transport.prepare({
+			goal: scenario === 'outside-goal' ? 'absent' : 'second',
+			context: fixture.goal.context,
+			checkpoint: undefined,
+		})
+	}
+	if (scenario === 'backward-goal') {
+		await (
+			await fixture.transport.fetch('agent', `${fixture.server.url}/api/chat`, {
+				method: 'POST',
+				body: STUDY_OLLAMA_CHAT_BODY,
+			})
+		).text()
+		fixture.transport.clear()
+		fixture.transport.prepare({
+			goal: 'first',
+			context: fixture.goal.context,
+			checkpoint: undefined,
+		})
+	}
+}
+
+/** Mutates one caller-owned strict role axis on a fixture declaration after construction.
+ * @param roles - The strict role fixture to mutate.
+ * @param axis - The axis name (`strict flag`, `model`, `nested options`, or `role`).
+ */
+export function mutateStrictRoleAxis(
+	roles: OllamaStrictRolesFixture,
+	axis: 'strict flag' | 'model' | 'nested options' | 'role',
+): void {
+	if (axis === 'strict flag') Reflect.set(roles.agent, 'strict', false)
+	else if (axis === 'model') Reflect.set(roles.agent, 'model', 'judge')
+	else if (axis === 'nested options') Reflect.set(roles.agent.options, 'num_predict', 1)
+	else Reflect.set(roles, 'agent', undefined)
+}
+
+/** Mutates one caller-owned dispatch input axis after transport admission begins.
+ * @param url - The caller URL object.
+ * @param headers - The caller Headers object.
+ * @param init - The request init bag.
+ * @param dispatch - The dispatch metadata object.
+ * @param axis - The axis name (`path`, `origin`, `body`, `headers`, or `dispatch`).
+ */
+export function mutateDispatchAxis(
+	url: URL,
+	headers: Headers,
+	init: RequestInit,
+	dispatch: { readonly id: number; readonly revision: string },
+	axis: 'path' | 'origin' | 'body' | 'headers' | 'dispatch',
+): void {
+	if (axis === 'path') Reflect.set(url, 'pathname', '/outside')
+	else if (axis === 'origin') Reflect.set(url, 'port', '1')
+	else if (axis === 'body')
+		Reflect.set(
+			init,
+			'body',
+			JSON.stringify({
+				model: 'judge',
+				stream: true,
+				think: false,
+				options: STUDY_OLLAMA_OPTIONS,
+			}),
+		)
+	else if (axis === 'headers') headers.set('x-study-owned', 'changed')
+	else {
+		Reflect.set(dispatch, 'id', 99)
+		Reflect.set(dispatch, 'revision', '0'.repeat(64))
+	}
+}
+
+/** Points to the directory holding Markdown decision and transition matrices. */
+export const STUDY_MATRIX_DIR = resolve('tests/fixtures/matrices')
+
+/** Lists every proved Markdown matrix scope in sorted directory order. */
+export const STUDY_MATRIX_SCOPES = Object.freeze([
+	'custody-lifecycle',
+	'keyed-replay-routing',
+	'request-settlement',
+])
+
+/** Declares finite-state verification options for `custody-lifecycle`. */
+export const STUDY_CUSTODY_TRANSITIONS: MatrixTransitionOptions = Object.freeze({
+	states: Object.freeze(['new', 'ready', 'sealed', 'failed']),
+	events: Object.freeze(['create', 'start', 'finish', 'seal']),
+	initial: Object.freeze(['new']),
+	terminal: Object.freeze(['sealed', 'failed']),
+	guards: Object.freeze([
+		Object.freeze({ readiness: 'incomplete', fault: 'clear' }),
+		Object.freeze({ readiness: 'incomplete', fault: 'conflict' }),
+		Object.freeze({ readiness: 'complete', fault: 'clear' }),
+		Object.freeze({ readiness: 'complete', fault: 'conflict' }),
+	]),
+})
+
+/** Declares finite-state verification options for `request-settlement`. */
+export const STUDY_REQUEST_TRANSITIONS: MatrixTransitionOptions = Object.freeze({
+	states: Object.freeze(['open', 'settled']),
+	events: Object.freeze(['finish', 'fail', 'abort']),
+	initial: Object.freeze(['open']),
+	terminal: Object.freeze(['settled']),
+	guards: Object.freeze([
+		Object.freeze({ usage: 'valid', budget: 'within' }),
+		Object.freeze({ usage: 'valid', budget: 'over' }),
+		Object.freeze({ usage: 'valid', budget: 'expired' }),
+		Object.freeze({ usage: 'invalid', budget: 'within' }),
+		Object.freeze({ usage: 'invalid', budget: 'over' }),
+		Object.freeze({ usage: 'invalid', budget: 'expired' }),
+	]),
+})
+
+function defineMatrixSpoken(
+	pattern: RegExp,
+	fields: readonly string[],
+): readonly [RegExp, readonly string[]] {
+	return Object.freeze([pattern, Object.freeze(fields)])
+}
+
+/** Maps matrix prose patterns to the checked condition columns each scope must constrain. */
+export const STUDY_MATRIX_SPOKEN: Readonly<
+	Record<
+		'custody-lifecycle' | 'keyed-replay-routing' | 'request-settlement',
+		ReadonlyArray<readonly [RegExp, readonly string[]]>
+	>
+> = Object.freeze({
+	'custody-lifecycle': Object.freeze([
+		defineMatrixSpoken(/\bincomplete\b|\bcomplete\b/iu, ['readiness']),
+		defineMatrixSpoken(/\bconflict\b|\bclear\b/iu, ['fault']),
+	]),
+	'keyed-replay-routing': Object.freeze([
+		defineMatrixSpoken(/\bfault\b/iu, ['fault']),
+		defineMatrixSpoken(/\bunlisted\b|\blisted\b/iu, ['role']),
+		defineMatrixSpoken(/\bforeign\b|\bmatching\b/iu, ['origin']),
+		defineMatrixSpoken(/\brecorded\b|\bmiss\b/iu, ['hit']),
+		defineMatrixSpoken(/\blive\b/iu, ['live']),
+	]),
+	'request-settlement': Object.freeze([
+		defineMatrixSpoken(/\busage\b/iu, ['usage']),
+		defineMatrixSpoken(/\bwithin\b|\bover\b|\bexpired\b/iu, ['budget']),
+	]),
+})
+
+/** Names the custody lifecycle states proved in `custody-lifecycle.md`. */
+export type StudyCustodyMatrixState = 'new' | 'ready' | 'sealed' | 'failed'
+
+/** Names the custody lifecycle events proved in `custody-lifecycle.md`. */
+export type StudyCustodyMatrixEvent = 'create' | 'start' | 'finish' | 'seal'
+
+/** Holds mutable fixture state for one custody lifecycle transition check. */
+export class StudyCustodyMatrixContext {
+	readonly #scratch: ScratchInterface
+	readonly #directory: string
+	readonly #sinks: StudySinkInterface[] = []
+	#manifest: StudyManifest
+	#store: StudyResultStore
+	#outcome: 'accepted' | 'refused' | undefined
+	#readiness: 'incomplete' | 'complete'
+	#fault: 'clear' | 'conflict'
+	#mode: string
+
+	constructor(
+		readiness: 'incomplete' | 'complete' = 'incomplete',
+		fault: 'clear' | 'conflict' = 'clear',
+		mode = '',
+		tight = false,
+	) {
+		this.#scratch = createScratch()
+		this.#directory = join(this.#scratch.path, 'result')
+		this.#manifest = selectCustodyMatrixManifest(fault, mode, tight)
+		this.#store = new StudyResultStore({ directory: this.#directory, manifest: this.#manifest })
+		this.#outcome = undefined
+		this.#readiness = readiness
+		this.#fault = fault
+		this.#mode = mode
+	}
+
+	get scratch(): ScratchInterface {
+		return this.#scratch
+	}
+
+	get directory(): string {
+		return this.#directory
+	}
+
+	get manifest(): StudyManifest {
+		return this.#manifest
+	}
+
+	get store(): StudyResultStore {
+		return this.#store
+	}
+
+	get outcome(): 'accepted' | 'refused' | undefined {
+		return this.#outcome
+	}
+
+	get readiness(): 'incomplete' | 'complete' {
+		return this.#readiness
+	}
+
+	get fault(): 'clear' | 'conflict' {
+		return this.#fault
+	}
+
+	get mode(): string {
+		return this.#mode
+	}
+
+	configure(
+		readiness: 'incomplete' | 'complete',
+		fault: 'clear' | 'conflict',
+		mode: string,
+		tight = false,
+	): void {
+		this.#readiness = readiness
+		this.#fault = fault
+		this.#mode = mode
+		this.#manifest = selectCustodyMatrixManifest(fault, mode, tight)
+		this.#store = new StudyResultStore({ directory: this.#directory, manifest: this.#manifest })
+		this.#outcome = undefined
+	}
+
+	setOutcome(outcome: 'accepted' | 'refused'): void {
+		this.#outcome = outcome
+	}
+
+	trackSink(sink: StudySinkInterface): void {
+		this.#sinks.push(sink)
+	}
+
+	async releaseSinks(): Promise<void> {
+		await Promise.allSettled(
+			this.#sinks.splice(0).map((sink) => {
+				const closer: unknown = Reflect.get(sink, 'close')
+				return typeof closer === 'function' ? Reflect.apply(closer, sink, []) : undefined
+			}),
+		)
+	}
+}
+
+function selectCustodyMatrixManifest(
+	fault: 'clear' | 'conflict',
+	mode: string,
+	tight: boolean,
+): StudyManifest {
+	const baseline = buildCompactCustodyManifest()
+	if (tight && fault === 'conflict' && mode === 'finish') {
+		return buildStudyCapacityManifest({
+			request: 100,
+			goal: 200,
+			trial: 300,
+			series: encodeStudyJSON(baseline).byteLength + 50,
+		})
+	}
+	return baseline
+}
+
+async function probeStudyCustodyPhase(
+	store: StudyResultStore,
+	directory: string,
+): Promise<StudyCustodyPhase> {
+	if (existsSync(join(directory, 'seal.json'))) return 'sealed'
+	try {
+		await store.start({
+			id: 'probe-absent',
+			scenario: 'absent',
+			arm: 'absent',
+			repetition: 99,
+		})
+	} catch (error) {
+		if (error instanceof Error && error.message.includes('Trial differs')) return 'ready'
+	}
+	try {
+		await store.create()
+		return 'new'
+	} catch {
+		return 'failed'
+	}
+}
+
+/** Creates an isolated `StudyResultStore` fixture for one custody lifecycle matrix step. */
+export function buildStudyCustodyMatrixContext(
+	readiness: 'incomplete' | 'complete' = 'incomplete',
+	fault: 'clear' | 'conflict' = 'clear',
+	mode = '',
+	tight = false,
+): StudyCustodyMatrixContext {
+	return new StudyCustodyMatrixContext(readiness, fault, mode, tight)
+}
+
+/** Arranges a real `StudyResultStore` into `state` under the context's configured guards. */
+export async function arrangeStudyCustodyContext(
+	context: StudyCustodyMatrixContext,
+	state: StudyCustodyMatrixState,
+): Promise<void> {
+	const [first, second] = context.manifest.schedule
+	if (first === undefined || second === undefined) throw new Error('Missing compact custody trials')
+	if (state === 'new') {
+		if (context.mode === 'create' && context.fault === 'conflict')
+			mkdirSync(context.directory, { recursive: true })
+		return
+	}
+	if (state === 'failed') {
+		mkdirSync(context.directory, { recursive: true })
+		await context.store.create().catch(() => undefined)
+		return
+	}
+	await context.store.create()
+	if (state === 'sealed') {
+		context.trackSink(await context.store.start(first))
+		await context.store.finish(buildCustodyAttempt(context.manifest, first))
+		context.trackSink(await context.store.start(second))
+		await context.store.finish(buildCustodyAttempt(context.manifest, second))
+		await context.store.seal()
+		return
+	}
+	if (context.mode === 'start') {
+		if (context.fault === 'conflict')
+			mkdirSync(join(context.directory, 'execution', 'trials', first.id), { recursive: true })
+		return
+	}
+	if (context.mode === 'finish') {
+		context.trackSink(await context.store.start(first))
+		return
+	}
+	if (context.mode === 'seal' || context.mode === '') {
+		context.trackSink(await context.store.start(first))
+		await context.store.finish(buildCustodyAttempt(context.manifest, first))
+		if (context.readiness === 'complete') {
+			context.trackSink(await context.store.start(second))
+			await context.store.finish(buildCustodyAttempt(context.manifest, second))
+			if (context.fault === 'conflict') {
+				writeFileSync(join(context.directory, 'execution', 'foreign.json'), '{}')
+			}
+		}
+	}
+}
+
+/** Runs one lifecycle `event` against the arranged `StudyResultStore`. */
+export async function actStudyCustodyContext(
+	context: StudyCustodyMatrixContext,
+	event: StudyCustodyMatrixEvent,
+): Promise<void> {
+	const [first] = context.manifest.schedule
+	if (first === undefined) throw new Error('Missing compact custody trial')
+	try {
+		if (event === 'create') await context.store.create()
+		else if (event === 'start') context.trackSink(await context.store.start(first))
+		else if (event === 'finish')
+			await context.store.finish(buildCustodyAttempt(context.manifest, first))
+		else await context.store.seal()
+		context.setOutcome('accepted')
+	} catch {
+		context.setOutcome('refused')
+	}
+}
+
+/** Verifies the observed store phase after a lifecycle event matches `expected`. */
+export async function assertStudyCustodyContext(
+	context: StudyCustodyMatrixContext,
+	expected: StudyCustodyMatrixState,
+): Promise<void> {
+	const observed = await probeStudyCustodyPhase(context.store, context.directory)
+	if (observed !== expected)
+		throw new Error(`Expected custody state ${expected}, observed ${observed}`)
+}
+
+/** Closes any opened sinks and destroys the temporary directory owned by a custody matrix context. */
+export async function destroyStudyCustodyContext(
+	context: StudyCustodyMatrixContext,
+): Promise<void> {
+	await context.releaseSinks()
+	context.scratch.destroy()
+}
+
+/** Observes one `(from, event, readiness, fault)` subject against a real `StudyResultStore`. */
+export async function observeCustodyLifecycleCase(subject: MatrixSubject): Promise<MatrixCase> {
+	const from = String(subject.from)
+	const event = String(subject.event)
+	const readiness = subject.readiness === 'complete' ? 'complete' : 'incomplete'
+	const fault = subject.fault === 'conflict' ? 'conflict' : 'clear'
+	const context = buildStudyCustodyMatrixContext(
+		readiness,
+		fault,
+		event,
+		from === 'ready' && event === 'finish',
+	)
+	try {
+		if (from !== 'new' && from !== 'ready' && from !== 'sealed' && from !== 'failed')
+			throw new Error(`Unsupported custody source state: ${from}`)
+		if (event !== 'create' && event !== 'start' && event !== 'finish' && event !== 'seal')
+			throw new Error(`Unsupported custody event: ${event}`)
+		await arrangeStudyCustodyContext(context, from)
+		await actStudyCustodyContext(context, event)
+		const to = await probeStudyCustodyPhase(context.store, context.directory)
+		return {
+			label: `${from}:${event}:${readiness}:${fault}`,
+			subject,
+			observed: { to, outcome: requireValue(context.outcome) },
+		}
+	} finally {
+		await destroyStudyCustodyContext(context)
+	}
+}
+
+/** Observes a batch of custody lifecycle matrix subjects sequentially. */
+export async function observeCustodyLifecycleCases(
+	subjects: readonly MatrixSubject[],
+): Promise<readonly MatrixCase[]> {
+	const results: MatrixCase[] = []
+	for (const subject of subjects) results.push(await observeCustodyLifecycleCase(subject))
+	return results
+}
+
+/** Builds sequential `StateScenario` proofs covering every transition in `custody-lifecycle.md`. */
+export function buildCustodyLifecycleScenarios(): ReadonlyArray<
+	StateScenario<StudyCustodyMatrixState, StudyCustodyMatrixEvent, StudyCustodyMatrixContext>
+> {
+	const specs: ReadonlyArray<
+		readonly [
+			string,
+			StudyCustodyMatrixState,
+			StudyCustodyMatrixEvent,
+			StudyCustodyMatrixState,
+			'accepted' | 'refused',
+			'incomplete' | 'complete',
+			'clear' | 'conflict',
+		]
+	> = [
+		['new create clear reaches ready', 'new', 'create', 'ready', 'accepted', 'incomplete', 'clear'],
+		[
+			'new create conflict fails custody',
+			'new',
+			'create',
+			'failed',
+			'refused',
+			'incomplete',
+			'conflict',
+		],
+		['new start refuses in new', 'new', 'start', 'new', 'refused', 'incomplete', 'clear'],
+		['new finish refuses in new', 'new', 'finish', 'new', 'refused', 'incomplete', 'clear'],
+		['new seal refuses in new', 'new', 'seal', 'new', 'refused', 'incomplete', 'clear'],
+		['ready create refuses in ready', 'ready', 'create', 'ready', 'refused', 'incomplete', 'clear'],
+		['ready start clear stays ready', 'ready', 'start', 'ready', 'accepted', 'incomplete', 'clear'],
+		[
+			'ready start conflict fails custody',
+			'ready',
+			'start',
+			'failed',
+			'refused',
+			'incomplete',
+			'conflict',
+		],
+		[
+			'ready finish clear stays ready',
+			'ready',
+			'finish',
+			'ready',
+			'accepted',
+			'incomplete',
+			'clear',
+		],
+		[
+			'ready finish conflict fails custody',
+			'ready',
+			'finish',
+			'failed',
+			'refused',
+			'incomplete',
+			'conflict',
+		],
+		[
+			'ready seal incomplete refuses in ready',
+			'ready',
+			'seal',
+			'ready',
+			'refused',
+			'incomplete',
+			'clear',
+		],
+		['ready seal complete clear seals', 'ready', 'seal', 'sealed', 'accepted', 'complete', 'clear'],
+		[
+			'ready seal complete conflict fails',
+			'ready',
+			'seal',
+			'failed',
+			'refused',
+			'complete',
+			'conflict',
+		],
+		[
+			'sealed create refuses in sealed',
+			'sealed',
+			'create',
+			'sealed',
+			'refused',
+			'complete',
+			'clear',
+		],
+		['sealed start refuses in sealed', 'sealed', 'start', 'sealed', 'refused', 'complete', 'clear'],
+		[
+			'sealed finish refuses in sealed',
+			'sealed',
+			'finish',
+			'sealed',
+			'refused',
+			'complete',
+			'clear',
+		],
+		['sealed seal refuses in sealed', 'sealed', 'seal', 'sealed', 'refused', 'complete', 'clear'],
+		[
+			'failed create refuses in failed',
+			'failed',
+			'create',
+			'failed',
+			'refused',
+			'incomplete',
+			'clear',
+		],
+		[
+			'failed start refuses in failed',
+			'failed',
+			'start',
+			'failed',
+			'refused',
+			'incomplete',
+			'clear',
+		],
+		[
+			'failed finish refuses in failed',
+			'failed',
+			'finish',
+			'failed',
+			'refused',
+			'incomplete',
+			'clear',
+		],
+		['failed seal refuses in failed', 'failed', 'seal', 'failed', 'refused', 'incomplete', 'clear'],
+	]
+	return specs.map(([name, from, event, to, expectedOutcome, readiness, fault]) => ({
+		transition: { name, from, event, to },
+		arrange: async (context, state) => {
+			context.configure(readiness, fault, event, from === 'ready' && event === 'finish')
+			await arrangeStudyCustodyContext(context, state)
+		},
+		act: actStudyCustodyContext,
+		assert: async (context, expectedState) => {
+			try {
+				await assertStudyCustodyContext(context, expectedState)
+				if (context.outcome !== expectedOutcome)
+					throw new Error(
+						`Expected ${expectedOutcome} for ${name}, observed ${String(context.outcome)}`,
+					)
+			} finally {
+				await destroyStudyCustodyContext(context)
+			}
+		},
+	}))
+}
+
+/** Names the ticket states proved in `request-settlement.md`. */
+export type StudyRequestMatrixState = 'open' | 'settled'
+
+/** Names the ticket operations proved in `request-settlement.md`. */
+export type StudyRequestMatrixEvent = 'finish' | 'fail' | 'abort'
+
+/** Holds mutable fixture state for one `StudyRequest` lifecycle scenario. */
+export class StudyRequestMatrixContext {
+	readonly #abort: AbortController
+	readonly #control: StudyControl
+	readonly #request: StudyRequest
+	readonly #settled: StudyUsage[]
+	#usage: 'valid' | 'invalid'
+	#budget: 'within' | 'over' | 'expired'
+	#outcome: 'accepted' | 'refused' | 'ignored' | undefined
+
+	constructor(
+		usage: 'valid' | 'invalid' = 'valid',
+		budget: 'within' | 'over' | 'expired' = 'within',
+	) {
+		this.#abort = new AbortController()
+		this.#control = new StudyControl(this.#abort.signal)
+		this.#settled = []
+		this.#request = new StudyRequest({
+			charge: { role: 'agent', tokens: 100, bytes: 1000 },
+			duration: 5000,
+			control: this.#control,
+			settle: (entry) => {
+				this.#settled.push(entry)
+			},
+		})
+		this.#usage = usage
+		this.#budget = budget
+		this.#outcome = undefined
+	}
+
+	get abort(): AbortController {
+		return this.#abort
+	}
+
+	get control(): StudyControl {
+		return this.#control
+	}
+
+	get request(): StudyRequest {
+		return this.#request
+	}
+
+	get settled(): readonly StudyUsage[] {
+		return this.#settled
+	}
+
+	get usage(): 'valid' | 'invalid' {
+		return this.#usage
+	}
+
+	get budget(): 'within' | 'over' | 'expired' {
+		return this.#budget
+	}
+
+	get outcome(): 'accepted' | 'refused' | 'ignored' | undefined {
+		return this.#outcome
+	}
+
+	configure(usage: 'valid' | 'invalid', budget: 'within' | 'over' | 'expired'): void {
+		this.#usage = usage
+		this.#budget = budget
+		this.#outcome = undefined
+	}
+
+	setOutcome(outcome: 'accepted' | 'refused' | 'ignored'): void {
+		this.#outcome = outcome
+	}
+}
+
+/** Creates a real `StudyControl` and `StudyRequest` pair for matrix verification. */
+export function buildStudyRequestMatrixContext(
+	usage: 'valid' | 'invalid' = 'valid',
+	budget: 'within' | 'over' | 'expired' = 'within',
+): StudyRequestMatrixContext {
+	return new StudyRequestMatrixContext(usage, budget)
+}
+
+/** Arranges a `StudyRequest` context into `open` or cleanly `settled`. */
+export function arrangeStudyRequestContext(
+	context: StudyRequestMatrixContext,
+	state: StudyRequestMatrixState,
+): void {
+	if (state === 'settled') {
+		context.request.finish({
+			role: 'agent',
+			calls: 1,
+			tokens: 10,
+			bytes: 10,
+			duration: 1,
+		})
+	}
+}
+
+/** Applies one `event` to the arranged `StudyRequest` context. */
+export function actStudyRequestContext(
+	context: StudyRequestMatrixContext,
+	event: StudyRequestMatrixEvent,
+): void {
+	if (event === 'abort') {
+		const before = context.request.settled
+		context.abort.abort()
+		context.setOutcome(before ? 'ignored' : 'accepted')
+		return
+	}
+	try {
+		if (event === 'fail') {
+			context.request.fail({
+				cause: 'content',
+				message: 'Declared content failure',
+				role: 'agent',
+				stop: undefined,
+			})
+		} else {
+			context.request.finish({
+				role: context.usage === 'invalid' ? 'judge' : 'agent',
+				calls: 1,
+				tokens: context.budget === 'over' ? 101 : 10,
+				bytes: 10,
+				duration: context.budget === 'expired' ? 5001 : 1,
+			})
+		}
+		context.setOutcome('accepted')
+	} catch {
+		context.setOutcome('refused')
+	}
+}
+
+/** Verifies the observed request state matches `expected` and cleans up control listeners. */
+export function assertStudyRequestContext(
+	context: StudyRequestMatrixContext,
+	expected: StudyRequestMatrixState,
+): void {
+	try {
+		const actual: StudyRequestMatrixState = context.request.settled ? 'settled' : 'open'
+		if (actual !== expected)
+			throw new Error(`Expected request state ${expected}, observed ${actual}`)
+	} finally {
+		context.control.close()
+	}
+}
+
+/** Observes one `(from, event, usage, budget)` subject against a real `StudyRequest`. */
+export function observeRequestSettlementCase(subject: MatrixSubject): MatrixCase {
+	const from = subject.from === 'settled' ? 'settled' : 'open'
+	const event = subject.event === 'fail' ? 'fail' : subject.event === 'abort' ? 'abort' : 'finish'
+	const usage = subject.usage === 'invalid' ? 'invalid' : 'valid'
+	const budget =
+		subject.budget === 'over' ? 'over' : subject.budget === 'expired' ? 'expired' : 'within'
+	const context = buildStudyRequestMatrixContext(usage, budget)
+	try {
+		arrangeStudyRequestContext(context, from)
+		actStudyRequestContext(context, event)
+		const to: StudyRequestMatrixState = context.request.settled ? 'settled' : 'open'
+		const cause = context.control.failure?.cause ?? 'clear'
+		return {
+			label: `${from}:${event}:${usage}:${budget}`,
+			subject,
+			observed: { to, outcome: requireValue(context.outcome), cause },
+		}
+	} finally {
+		context.control.close()
+	}
+}
+
+/** Observes a batch of request settlement matrix subjects synchronously. */
+export function observeRequestSettlementCases(
+	subjects: readonly MatrixSubject[],
+): readonly MatrixCase[] {
+	return subjects.map(observeRequestSettlementCase)
+}
+
+/** Builds sequential `StateScenario` proofs covering every transition in `request-settlement.md`. */
+export function buildRequestSettlementScenarios(): ReadonlyArray<
+	StateScenario<StudyRequestMatrixState, StudyRequestMatrixEvent, StudyRequestMatrixContext>
+> {
+	const specs: ReadonlyArray<
+		readonly [
+			string,
+			StudyRequestMatrixState,
+			StudyRequestMatrixEvent,
+			StudyRequestMatrixState,
+			'accepted' | 'refused' | 'ignored',
+			'valid' | 'invalid',
+			'within' | 'over' | 'expired',
+			string,
+		]
+	> = [
+		[
+			'open finish within succeeds',
+			'open',
+			'finish',
+			'settled',
+			'accepted',
+			'valid',
+			'within',
+			'clear',
+		],
+		[
+			'open finish over refuses capacity',
+			'open',
+			'finish',
+			'settled',
+			'refused',
+			'valid',
+			'over',
+			'capacity',
+		],
+		[
+			'open finish expired refuses deadline',
+			'open',
+			'finish',
+			'settled',
+			'refused',
+			'valid',
+			'expired',
+			'deadline',
+		],
+		[
+			'open finish invalid refuses infrastructure',
+			'open',
+			'finish',
+			'settled',
+			'refused',
+			'invalid',
+			'within',
+			'infrastructure',
+		],
+		[
+			'open fail settles with content',
+			'open',
+			'fail',
+			'settled',
+			'accepted',
+			'valid',
+			'within',
+			'content',
+		],
+		[
+			'open abort settles interrupted',
+			'open',
+			'abort',
+			'settled',
+			'accepted',
+			'valid',
+			'within',
+			'interrupted',
+		],
+		[
+			'settled finish refuses repeat',
+			'settled',
+			'finish',
+			'settled',
+			'refused',
+			'valid',
+			'within',
+			'infrastructure',
+		],
+		[
+			'settled fail refuses repeat',
+			'settled',
+			'fail',
+			'settled',
+			'refused',
+			'valid',
+			'within',
+			'infrastructure',
+		],
+		[
+			'settled abort ignores signal',
+			'settled',
+			'abort',
+			'settled',
+			'ignored',
+			'valid',
+			'within',
+			'interrupted',
+		],
+	]
+	return specs.map(([name, from, event, to, expectedOutcome, usage, budget, expectedCause]) => ({
+		transition: { name, from, event, to },
+		arrange: (context, state) => {
+			context.configure(usage, budget)
+			arrangeStudyRequestContext(context, state)
+		},
+		act: actStudyRequestContext,
+		assert: (context, expectedState) => {
+			assertStudyRequestContext(context, expectedState)
+			if (context.outcome !== expectedOutcome)
+				throw new Error(
+					`Expected ${expectedOutcome} for ${name}, observed ${String(context.outcome)}`,
+				)
+			const actualCause = context.control.failure?.cause ?? 'clear'
+			if (actualCause !== expectedCause)
+				throw new Error(`Expected cause ${expectedCause} for ${name}, observed ${actualCause}`)
+		},
+	}))
+}
+
+async function replyLiveKeyedFetch(): Promise<Response> {
+	return new Response('live-ok', { status: 200 })
+}
+
+/** Observes one keyed replay routing subject against a real `StudyOllamaKeyedReplay` instance. */
+export async function observeKeyedReplayCase(subject: MatrixSubject): Promise<MatrixCase> {
+	const history = buildStudyKeyedHistory(['agent'], ['recorded-reply'])
+	const targetUrl = 'http://127.0.0.1:11500'
+	const execution = requireValue(history.exchanges.find((pair) => pair.attempt.role === 'agent'))
+	const replay = new StudyOllamaKeyedReplay({
+		histories: [history],
+		roles: ['agent'],
+		url: targetUrl,
+		signal: new AbortController().signal,
+		...(subject.live === 'present' ? { fetch: replyLiveKeyedFetch } : {}),
+	})
+	try {
+		if (subject.fault === 'latched') {
+			await replay
+				.fetch('agent', `${targetUrl}/api/chat`, {
+					method: 'POST',
+					body: '{}',
+					signal: AbortSignal.abort(),
+				})
+				.catch(() => undefined)
+		}
+		if (subject.closed === 'closed') {
+			if (subject.fault !== 'latched' && subject.live !== 'present') {
+				const warmup = await replay.fetch('agent', `${targetUrl}/api/chat`, {
+					method: 'POST',
+					body: Buffer.from(execution.attempt.body, 'base64'),
+				})
+				await warmup.body?.cancel()
+			}
+			await replay.close().catch(() => undefined)
+		}
+		const role: StudyRole = subject.role === 'listed' ? 'agent' : 'judge'
+		const url =
+			subject.origin === 'match'
+				? `${targetUrl}${execution.attempt.path}`
+				: 'http://127.0.0.1:11599/api/chat'
+		const body =
+			subject.hit === 'recorded'
+				? Buffer.from(execution.attempt.body, 'base64')
+				: JSON.stringify({ miss: true })
+		try {
+			const response = await replay.fetch(role, url, { method: execution.attempt.method, body })
+			const fromReplay = replay.served(response)
+			await response.body?.cancel()
+			return {
+				label: `${String(subject.closed)}:${String(subject.fault)}:${String(subject.role)}:${String(subject.origin)}:${String(subject.hit)}:${String(subject.live)}`,
+				subject,
+				observed: {
+					disposition: fromReplay ? 'serve-recorded' : 'forward-live',
+					source: fromReplay ? 'replay' : 'live',
+				},
+			}
+		} catch {
+			return {
+				label: `${String(subject.closed)}:${String(subject.fault)}:${String(subject.role)}:${String(subject.origin)}:${String(subject.hit)}:${String(subject.live)}`,
+				subject,
+				observed: { disposition: 'refuse', source: 'unanswered' },
+			}
+		}
+	} finally {
+		await replay.close().catch(() => undefined)
+	}
+}
+
+/** Observes a batch of keyed replay routing matrix subjects sequentially. */
+export async function observeKeyedReplayCases(
+	subjects: readonly MatrixSubject[],
+): Promise<readonly MatrixCase[]> {
+	const results: MatrixCase[] = []
+	for (const subject of subjects) results.push(await observeKeyedReplayCase(subject))
+	return results
 }

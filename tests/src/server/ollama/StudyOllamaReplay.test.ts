@@ -10,7 +10,7 @@ import { collectStream, createRecorder, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
 describe('StudyOllamaReplay', () => {
-	it('triage prefix preserves response bytes and chunk lengths offline', async () => {
+	it('`triage` preserves response bytes and chunk lengths offline across a prefix', async () => {
 		const text = '{\n"answers":{},"note":"résumé 🦉"\n}'
 		const chunks = [1, 2, Buffer.byteLength(text) - 3]
 		const history = buildStudyKeyedHistory(['triage'], [text], chunks)

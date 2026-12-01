@@ -75,7 +75,7 @@ describe('StudyTrialLease', () => {
 		}
 	})
 
-	it('does not report a late opening failure that repeats the latched failure', async () => {
+	it('ignores a late opening failure that repeats the latched failure', async () => {
 		const fixture = createStudyLeaseFixture({ refuse: new Error('Open refused') })
 		try {
 			await expect(fixture.lease.open()).rejects.toThrow('Open refused')

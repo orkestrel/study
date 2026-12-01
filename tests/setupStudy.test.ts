@@ -1,30 +1,54 @@
-import { buildStudyDaemonProvider, buildStudyDaemonRefusals } from './setupStudy.js'
 import { describe, expect, it } from 'vitest'
+import { createRecorder } from '@orkestrel/test'
 import {
 	buildCompactCustodyManifest,
 	buildCustodyAttempt,
 	buildCustodyManifest,
+	buildOllamaCall,
+	buildOllamaRow,
+	buildOllamaStream,
+	buildStudyAssessment,
+	buildStudyAttempt,
 	buildStudyCapacityManifest,
-	buildStudyStop,
-	STUDY_FINITE_MEASUREMENTS,
+	buildStudyContractCases,
+	buildStudyDaemonProvider,
+	buildStudyDaemonRefusals,
+	buildStudyDefinition,
+	buildStudyFailure,
+	buildStudyHole,
+	buildStudyJudgment,
+	buildStudyLockstepLabels,
+	buildStudyManifest,
 	buildStudyObservation,
 	buildStudyOperationAttempts,
 	buildStudyProfile,
-	buildStudyHole,
+	buildStudyRepetitionManifest,
+	buildStudyRubric,
+	buildStudyScenario,
+	buildStudyScriptResponse,
 	buildStudySettingsProfile,
 	buildStudySparse,
+	buildStudyStop,
 	buildStudyAgentOrigins,
 	createAgentObserver,
+	createAgentRuntime,
+	createObservedStudyCall,
 	createOllamaFetch,
+	createOllamaJudgeFixture,
+	createOllamaReply,
+	createRejectedStudyJudge,
 	createStudyAgentTrace,
 	createStudyDriverFixture,
+	createStudyHistoryDriver,
+	createStudyLatch,
 	createStudyLeaseFixture,
 	createStudyMeterFixture,
-	buildStudyScriptResponse,
 	createStudyScriptFixture,
 	createStudyScriptMeter,
 	createStudySinkFixture,
 	createStudyStoreFixture,
+	DerivedStudyError,
+	executeStudyAgentSeries,
 	importStudyErrorCopy,
 	OllamaReplyQueue,
 	readOllamaMessages,
@@ -36,12 +60,15 @@ import {
 	STUDY_AGENT_OPTIONS,
 	STUDY_AGENT_TOOLS,
 	STUDY_EXECUTION_CASES,
-	STUDY_OLLAMA_PROVIDER,
-	STUDY_OLLAMA_CAPTURE_LENGTHS,
-	STUDY_OLLAMA_RECORDING_FAILURES,
-	STUDY_OLLAMA_METADATA_FAILURES,
-	STUDY_OLLAMA_UNVERSIONED_BODIES,
+	STUDY_FINITE_MEASUREMENTS,
+	STUDY_HISTORY_MESSAGES,
 	STUDY_OLLAMA_BYTE_FAILURES,
+	STUDY_OLLAMA_CAPTURE_LENGTHS,
+	STUDY_OLLAMA_METADATA_FAILURES,
+	STUDY_OLLAMA_ORIGIN,
+	STUDY_OLLAMA_PROVIDER,
+	STUDY_OLLAMA_RECORDING_FAILURES,
+	STUDY_OLLAMA_UNVERSIONED_BODIES,
 	STUDY_PROFILE_SETTINGS,
 	STUDY_SCRIPT_CALL,
 	STUDY_SCRIPT_INVALID_RESPONSES,
@@ -49,22 +76,26 @@ import {
 	STUDY_SCRIPT_MESSAGES,
 	STUDY_SCRIPT_MODEL,
 	STUDY_SCRIPT_VALID_RESPONSES,
-	STUDY_HISTORY_MESSAGES,
+	StudyAccessorCeiling,
+	StudyFieldCeiling,
+	StudyHistorySession,
 	StudyLog,
 } from './setupStudy.js'
 import { StudyError } from '../src/core/errors.js'
 import { StudyAgentScript } from '../src/server/agents/StudyAgentScript.js'
 
-it('builds independently selected finite stop readings without narrowing them', () => {
-	expect(STUDY_FINITE_MEASUREMENTS).toEqual([0, -0, -1, 0.5, 8])
-	expect(Object.isFrozen(STUDY_FINITE_MEASUREMENTS)).toBe(true)
-	expect(buildStudyStop({ layer: 'budget', id: 'foreign', max: -1, consumed: -0.5 })).toEqual({
-		layer: 'budget',
-		id: 'foreign',
-		max: -1,
-		consumed: -0.5,
+describe('study stop measurements', () => {
+	it('builds independently selected finite stop readings without narrowing them', () => {
+		expect(STUDY_FINITE_MEASUREMENTS).toEqual([0, -0, -1, 0.5, 8])
+		expect(Object.isFrozen(STUDY_FINITE_MEASUREMENTS)).toBe(true)
+		expect(buildStudyStop({ layer: 'budget', id: 'foreign', max: -1, consumed: -0.5 })).toEqual({
+			layer: 'budget',
+			id: 'foreign',
+			max: -1,
+			consumed: -0.5,
+		})
+		expect(buildStudyStop()).toEqual({ layer: 'model', id: 'num_predict', max: 8, consumed: 9 })
 	})
-	expect(buildStudyStop()).toEqual({ layer: 'model', id: 'num_predict', max: 8, consumed: 9 })
 })
 
 describe('study error module copies', () => {
@@ -650,31 +681,181 @@ describe('Ollama admission witness tables', () => {
 	})
 })
 
-it('builds an inert daemon declaration with matching provider and inventory identities', () => {
-	const provider = buildStudyDaemonProvider()
-	expect(provider.daemon?.models).toEqual([{ name: provider.model, digest: provider.digest.model }])
-	expect(provider.daemon).not.toHaveProperty('version')
-	expect(provider.daemon).not.toHaveProperty('digest')
-	expect(buildStudyDaemonRefusals(provider)).toContainEqual({
-		...provider,
-		daemon: { ...provider.daemon, digest: 'b'.repeat(64) },
+describe('study daemon declaration fixtures', () => {
+	it('builds an inert daemon declaration with matching provider and inventory identities', () => {
+		const provider = buildStudyDaemonProvider()
+		expect(provider.daemon?.models).toEqual([
+			{ name: provider.model, digest: provider.digest.model },
+		])
+		expect(provider.daemon).not.toHaveProperty('version')
+		expect(provider.daemon).not.toHaveProperty('digest')
+		expect(buildStudyDaemonRefusals(provider)).toContainEqual({
+			...provider,
+			daemon: { ...provider.daemon, digest: 'b'.repeat(64) },
+		})
+		expect(buildStudyDaemonRefusals(provider)).toContainEqual({
+			...provider,
+			url: 'http://127.0.0.1:11434',
+		})
+		expect(buildStudyDaemonRefusals(provider)).toContainEqual({
+			...provider,
+			daemon: { ...provider.daemon, executable: 'ollama' },
+		})
+		expect(buildStudyDaemonRefusals(provider)).toContainEqual({
+			...provider,
+			daemon: {
+				...provider.daemon,
+				models: [
+					...(provider.daemon?.models ?? []),
+					{ name: 'maintenance-only', digest: 'd'.repeat(64) },
+				],
+			},
+		})
 	})
-	expect(buildStudyDaemonRefusals(provider)).toContainEqual({
-		...provider,
-		url: 'http://127.0.0.1:11434',
+})
+
+describe('study core declaration and history builders', () => {
+	it('builds independent definitions, scenarios, rubrics, manifests, assessments, and judgments', () => {
+		const definition = buildStudyDefinition({ retries: 0 })
+		expect(definition).toMatchObject({ name: 'study', arms: ['small', 'large'], retries: 0 })
+		const scenario = buildStudyScenario('custom')
+		expect(scenario.id).toBe('custom')
+		expect(scenario.goals.map((goal) => goal.id)).toEqual(['write', 'read'])
+		const rubric = buildStudyRubric()
+		expect(rubric.criteria).toHaveLength(4)
+		const manifest = buildStudyManifest()
+		expect(manifest.schedule).toHaveLength(8)
+		const repetition = buildStudyRepetitionManifest()
+		expect(repetition.schedule).toHaveLength(2)
+		expect(repetition.scenarios.map((entry) => entry.id)).toEqual(['first'])
+		const judgment = buildStudyJudgment('r1-s1-a1', 'first-read', 'unsuccessful', 'trace')
+		expect(judgment).toMatchObject({
+			trial: 'r1-s1-a1',
+			criterion: 'first-read',
+			verdict: 'unsuccessful',
+			method: 'trace',
+		})
+		const assessment = buildStudyAssessment(manifest.schedule, [judgment])
+		expect(assessment.attempts).toHaveLength(8)
+		expect(assessment.judgments).toEqual([judgment])
+		const trial = manifest.schedule[0]
+		if (trial === undefined) throw new Error('Missing fixture trial')
+		const failure = buildStudyFailure('deadline', 'Timed out')
+		const attempt = buildStudyAttempt(trial, true, [buildStudyObservation('write', true)], failure)
+		expect(attempt).toMatchObject({ trial, executed: true, failure })
 	})
-	expect(buildStudyDaemonRefusals(provider)).toContainEqual({
-		...provider,
-		daemon: { ...provider.daemon, executable: 'ollama' },
+
+	it('accumulates executed goals per session and runs an agent series to completion', async () => {
+		const session = new StudyHistorySession()
+		expect(await session.execute({ id: 'first', input: {} })).toEqual({
+			value: 'first',
+			partial: false,
+		})
+		expect(await session.execute({ id: 'second', input: {} })).toEqual({
+			value: 'first,second',
+			partial: false,
+		})
+		await expect(session.close()).resolves.toBeUndefined()
+		const driver = createStudyHistoryDriver()
+		const trial = buildCompactCustodyManifest().schedule[0]
+		if (trial === undefined) throw new Error('Missing fixture trial')
+		const meterFixture = createStudyMeterFixture()
+		try {
+			const opened = await driver.open(trial, new AbortController().signal)
+			const evidence = await createStudyStoreFixture().store.start(trial)
+			expect(
+				await opened.execute(
+					{ id: 'one', input: {} },
+					{ signal: new AbortController().signal, meter: meterFixture.meter, evidence },
+				),
+			).toEqual({ value: 'one', partial: false })
+			await opened.close()
+		} finally {
+			meterFixture.close()
+		}
+		const series = await executeStudyAgentSeries()
+		expect(series.attempts).toHaveLength(2)
+		expect(series.results.length).toBeGreaterThan(0)
 	})
-	expect(buildStudyDaemonRefusals(provider)).toContainEqual({
-		...provider,
-		daemon: {
-			...provider.daemon,
-			models: [
-				...(provider.daemon?.models ?? []),
-				{ name: 'maintenance-only', digest: 'd'.repeat(64) },
-			],
-		},
+})
+
+describe('study agent and Ollama helper fixtures', () => {
+	it('builds Ollama wire rows, streams, tool calls, and queued fixture replies', async () => {
+		const row = JSON.parse(buildOllamaRow({ content: 'ok', prompt: 4, completion: 1 }))
+		expect(row).toMatchObject({
+			model: 'model',
+			done: true,
+			done_reason: 'stop',
+			message: { role: 'assistant', content: 'ok' },
+			prompt_eval_count: 4,
+			eval_count: 1,
+		})
+		const streamLines = buildOllamaStream(['a', 'b'], { prompt: 3 }).trim().split('\n')
+		expect(streamLines).toHaveLength(3)
+		expect(JSON.parse(streamLines[0] ?? '')).toMatchObject({
+			done: false,
+			message: { content: 'a' },
+		})
+		const callRow = JSON.parse(buildOllamaCall({ prompt: 5 }))
+		expect(callRow.message.tool_calls).toEqual([
+			{ function: { name: 'lookup', arguments: { id: 'order-1' } } },
+		])
+		const queue = new OllamaReplyQueue([{ path: '/api/tags', body: 'queued-tags' }])
+		const replyHandler = createOllamaReply(queue)
+		const response = await replyHandler(
+			{ path: '/api/tags', method: 'GET', headers: {}, body: '' },
+			new AbortController().signal,
+		)
+		expect(await response?.text()).toBe('queued-tags')
+	})
+
+	it('provides the agent runtime, judge fixtures, latch, observed call, error, and ceilings', async () => {
+		const runtime = createAgentRuntime()
+		expect(runtime.estimateRequest({ messages: STUDY_AGENT_MESSAGES })).toBeGreaterThan(0)
+		expect(runtime.measureRequest({ messages: STUDY_AGENT_MESSAGES }).tools).toBe(0)
+		const wire = createOllamaFetch()
+		const judge = createOllamaJudgeFixture(STUDY_OLLAMA_ORIGIN, wire.fetch)
+		expect(judge.name).toBe('ollama')
+		expect(judge.model).toContain('"judge"')
+		const calls = createRecorder<readonly []>()
+		const rejected = createRejectedStudyJudge(new Error('judge down'), () => calls.handler())
+		await expect(
+			rejected.ask({ state: 'check', questions: {} }, new AbortController().signal),
+		).rejects.toThrow('judge down')
+		expect(calls.count).toBe(1)
+		const latch = createStudyLatch({ error: new Error('latched') })
+		expect(() => latch.check()).toThrow('latched')
+		latch.fail('recorded-failure')
+		expect(latch.checks.count).toBe(1)
+		expect(latch.failures.calls).toEqual([['recorded-failure']])
+		const ids = createRecorder<readonly []>()
+		const names = createRecorder<readonly []>()
+		const reads = createRecorder<readonly []>()
+		const observed = createObservedStudyCall(
+			() => ids.handler(),
+			() => names.handler(),
+			() => reads.handler(),
+			{ ok: true },
+		)
+		expect([observed.id, observed.name, observed.arguments]).toEqual(['', 'write', { ok: true }])
+		expect([ids.count, names.count, reads.count]).toEqual([1, 1, 1])
+		const derived = new DerivedStudyError()
+		expect(derived.name).toBe('DerivedStudyError')
+		expect(derived.code).toBe('CONFIG')
+		expect(new StudyFieldCeiling()).toMatchObject({ layer: 'model', max: 100, consumed: 101 })
+		expect(new StudyAccessorCeiling()).toMatchObject({ layer: 'model', max: 100, consumed: 101 })
+	})
+
+	it('builds lockstep labels and contract cases with positive and negative samples', () => {
+		const labels = buildStudyLockstepLabels()
+		expect(labels.packet).toMatch(/^[a-f0-9]{64}$/)
+		expect(labels.judgments).toHaveLength(1)
+		const cases = buildStudyContractCases()
+		expect(cases.length).toBeGreaterThan(0)
+		for (const entry of cases) {
+			expect(entry.wire.is(entry.positive)).toBe(true)
+			expect(entry.guard(entry.positive)).toBe(true)
+			expect(entry.wire.is(entry.negative)).toBe(false)
+		}
 	})
 })

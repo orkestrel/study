@@ -213,8 +213,9 @@ process.on('message', frame => {
 		}
 	})
 
-	it('answers an admitted request under the id it arrived with when another listener edits the frame while the handler is pending', async () => {
-		for (const rejected of [false, true]) {
+	it.each([false, true])(
+		'answers an admitted request under the id it arrived with when another listener edits the frame while pending (rejected: %s)',
+		async (rejected) => {
 			const scratch = createScratch()
 			const peer = createStudyPeer(
 				scratch,
@@ -247,8 +248,8 @@ process.on('message', frame => {
 				})
 				expect(edited.calls).toEqual([[]])
 				expect(handled.calls).toEqual([['accepted']])
-				if (rejected) gate.reject(new Error('boundary refusal'))
-				else gate.resolve(true)
+				for (const target of rejected ? [] : [true]) gate.resolve(target)
+				for (const error of rejected ? [new Error('boundary refusal')] : []) gate.reject(error)
 				await waitForCondition('the peer received the answer', () => receipts.count === 1, {
 					budget: 3000,
 				})
@@ -259,8 +260,9 @@ process.on('message', frame => {
 				await peer.close()
 				scratch.destroy()
 			}
-		}
-	}, 15000)
+		},
+		15000,
+	)
 
 	it('closes on the 65th inbound request, refuses its work and rejects pending outbound work', async () => {
 		const scratch = createScratch()

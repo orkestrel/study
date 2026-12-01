@@ -57,7 +57,8 @@ describe('execution-owned daemon staging', () => {
 		).not.toThrow()
 	})
 
-	it('F2 refuses a profile-mismatched declaration before daemon unload', async () => {
+	// F2
+	it('refuses a profile-mismatched declaration before daemon unload', async () => {
 		const subject = await buildStudyLibrary(
 			library,
 			resolve('src/server/ollama/StudyOllamaTransport.ts'),
@@ -93,7 +94,7 @@ describe('execution-owned daemon staging', () => {
 		}
 	}, 60000)
 
-	it('keyed: an offline replay of a daemon recording starts no daemon and sends nothing', async () => {
+	it('`keyed` starts no daemon and sends nothing during an offline replay of a daemon recording', async () => {
 		const subject = await buildStudyLibrary(
 			library,
 			resolve('src/server/ollama/StudyOllamaTransport.ts'),
@@ -137,7 +138,8 @@ describe('execution-owned daemon staging', () => {
 		}
 	}, 240000)
 
-	it('O1 joins open agent maintenance to goals[0] and postflight to the last goal', async () => {
+	// O1
+	it('joins open agent maintenance to goals[0] and postflight to the last goal', async () => {
 		const subject = await buildStudyLibrary(
 			library,
 			resolve('src/server/ollama/StudyOllamaTransport.ts'),
@@ -521,19 +523,18 @@ console.log('captured-server-loaded')`,
 						(value) => ({ value }),
 						(error: unknown) => ({ error }),
 					)
-				if (mode === 'cancel') {
-					await Promise.race([
-						waitForCondition(
-							'daemon model request',
-							() => fixture.scratch.read('daemon-requests.jsonl')?.includes('/api/chat') === true,
-							{ budget: 60000, interval: 20, signal: controller.signal },
-						),
-						execution.then((result) => {
-							throw new Error(`Execution ended before cancellation: ${JSON.stringify(result)}`)
-						}),
-					])
-					controller.abort(new Error('Staging cancellation'))
-				}
+				await (mode === 'cancel'
+					? Promise.race([
+							waitForCondition(
+								'daemon model request',
+								() => fixture.scratch.read('daemon-requests.jsonl')?.includes('/api/chat') === true,
+								{ budget: 60000, interval: 20, signal: controller.signal },
+							),
+							execution.then((result) => {
+								throw new Error(`Execution ended before cancellation: ${JSON.stringify(result)}`)
+							}),
+						]).then(() => controller.abort(new Error('Staging cancellation')))
+					: Promise.resolve())
 				const result = await execution
 				expect(
 					'error' in result ||
