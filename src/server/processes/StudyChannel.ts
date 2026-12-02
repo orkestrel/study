@@ -103,8 +103,13 @@ export class StudyChannel {
 		this.#control.close()
 	}
 
+	// Node dispatches every frame of one read before any microtask, so a fault closes here, synchronously, before a later frame is admitted.
 	#onMessage(value: unknown): void {
-		void this.#receive(value).catch((error: unknown) => this.close(error))
+		try {
+			this.#receive(value)
+		} catch (error) {
+			this.close(error)
+		}
 	}
 
 	#onDisconnect(): void {
@@ -123,7 +128,7 @@ export class StudyChannel {
 		})
 	}
 
-	async #receive(value: unknown): Promise<void> {
+	#receive(value: unknown): void {
 		if (!isStudyFrame(value) || Buffer.byteLength(JSON.stringify(value)) > STUDY_FRAME_BYTES)
 			throw failureToStudyError(createStudyProcessFailure('Malformed study IPC frame'))
 		if (value.operation === 'abort') {
@@ -165,8 +170,19 @@ export class StudyChannel {
 		// on its synchronous path meets the limit.
 		const request = Symbol('request')
 		this.#requests.add(request)
+		void this.#answer(id, request, value.operation, value.value).catch((error: unknown) =>
+			this.close(error),
+		)
+	}
+
+	async #answer(
+		id: number,
+		request: symbol,
+		operation: StudyOperation,
+		value: JSONValue,
+	): Promise<void> {
 		try {
-			const result = await this.#options.handle(value.operation, value.value)
+			const result = await this.#options.handle(operation, value)
 			// The admitted id answers both outcomes: another listener on the shared endpoint may edit
 			// the borrowed frame while the handler is pending.
 			await this.#send({ id, operation: 'reply', value: result })

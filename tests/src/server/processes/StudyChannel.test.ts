@@ -11,6 +11,7 @@ import {
 } from '../../../../src/server/processes/constants.js'
 import { readStudyFailure } from '../../../../src/core/engines/helpers.js'
 import { StudyDeadline } from '../../../../src/core/engines/StudyDeadline.js'
+import { StudyError } from '../../../../src/core/errors.js'
 import { createStudyPeer } from '../../../setupServer.js'
 
 describe('StudyChannel', () => {
@@ -205,6 +206,36 @@ process.on('message', frame => {
 					cause: 'infrastructure',
 					message: 'Out-of-order or excessive study IPC request',
 				},
+			})
+		} finally {
+			channel.close()
+			await peer.close()
+			scratch.destroy()
+		}
+	})
+
+	it('closes on a faulting frame before it admits a later frame from the same read', async () => {
+		const scratch = createScratch()
+		const peer = createStudyPeer(scratch, `process.on('message', () => {})`)
+		const handled = createRecorder<readonly [unknown]>()
+		const channel = new StudyChannel({
+			endpoint: peer.child,
+			handle: async (_operation, value) => {
+				handled.handler(value)
+				return true
+			},
+			abort: () => {
+				throw new StudyError('FAULT', 'Ticket cancellation is foreign')
+			},
+		})
+		try {
+			// Node emits every frame of one IPC read before any microtask runs, as these two emits do.
+			peer.child.emit('message', { id: 0, operation: 'abort', value: { id: 1 } })
+			peer.child.emit('message', { id: 1, operation: 'close', value: true })
+			await waitForAbort(channel.signal)
+			expect(handled.calls).toEqual([])
+			expect(channel.signal.reason).toMatchObject({
+				context: { message: 'Ticket cancellation is foreign' },
 			})
 		} finally {
 			channel.close()
