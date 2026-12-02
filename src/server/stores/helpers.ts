@@ -639,8 +639,8 @@ export async function readStudyResult(directory: string): Promise<StudyResultVie
 	)
 		throw new StudyError('CUSTODY', 'Manifest changed during inventory reading')
 	const attempts: StudyAttempt[] = []
-	// A recorded trial's verified evidence bytes and rows, which its sidecar join reuses while the file still holds those bytes.
-	const verified = new Map<string, readonly [Uint8Array, readonly StudyEvidence[]]>()
+	// A recorded trial's evidence digest and the dispatch and wire rows its sidecar join reads, reused while the file still holds that digest.
+	const verified = new Map<string, readonly [string, readonly StudyEvidence[]]>()
 	for (const trial of manifest.schedule) {
 		const evidence = files.find((entry) => entry.path === `trials/${trial.id}/evidence.jsonl`)
 		if (evidence !== undefined && sealed) {
@@ -651,7 +651,11 @@ export async function readStudyResult(directory: string): Promise<StudyResultVie
 			if (hashStudyBytes(bytes) !== evidence.digest)
 				throw new StudyError('CUSTODY', 'Evidence changed during inventory reading')
 			const rows = validateStudyEvidenceBytes(bytes, manifest, trial.id)
-			if (manifest.record !== undefined) verified.set(trial.id, [bytes, rows])
+			if (manifest.record !== undefined)
+				verified.set(trial.id, [
+					evidence.digest,
+					rows.filter((row) => row.event === 'dispatch' || row.event === 'wire'),
+				])
 		}
 		const terminal = files.find((entry) => entry.path === `trials/${trial.id}/attempt.json`)
 		if (terminal === undefined) continue
@@ -705,10 +709,10 @@ export async function readStudyResult(directory: string): Promise<StudyResultVie
 				join(execution, 'trials', trial.id, 'evidence.jsonl'),
 				manifest.bounds.trial.bytes,
 			)
-			const [held, evidence] = verified.get(trial.id) ?? []
+			const [digest, evidence] = verified.get(trial.id) ?? []
 			validateStudyExchangeEvidence(
 				rows,
-				held !== undefined && evidence !== undefined && Buffer.compare(held, bytes) === 0
+				evidence !== undefined && hashStudyBytes(bytes) === digest
 					? evidence
 					: validateStudyEvidenceBytes(bytes, manifest, trial.id),
 			)
