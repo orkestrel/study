@@ -73,7 +73,7 @@
 		"check:src:server": "tsc --noEmit -p configs/src/tsconfig.server.json",
 		"check:src:bin": "tsc --noEmit -p configs/src/tsconfig.bin.json",
 		"test": "npm run test:src && npm run test:policy && npm run test:config && npm run test:setup && npm run test:guides && npm run test:tree",
-		"test:src": "vitest run --config vite.config.ts --no-cache --reporter=dot --project src:core --project src:server --project src:bin",
+		"test:src": "vitest run --config vite.config.ts --no-cache --project src:core --project src:server --project src:bin",
 		"test:src:core": "vitest run --config vite.config.ts --no-cache --project src:core",
 		"test:src:server": "vitest run --config vite.config.ts --no-cache --project src:server",
 		"test:src:bin": "vitest run --config vite.config.ts --no-cache --project src:bin",
