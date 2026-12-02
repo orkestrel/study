@@ -1,7 +1,6 @@
 import type {
 	StudyAncestor,
 	StudyAttempt,
-	StudyEvidence,
 	StudyKeyedSource,
 	StudyManifest,
 	StudyProduct,
@@ -277,12 +276,6 @@ export interface StudyFile {
 	readonly path: string
 	readonly bytes: number
 	readonly digest: string
-}
-
-/** Holds a trial's exact evidence bytes and the rows `validateStudyEvidenceBytes` returned for them. */
-export interface StudyTrialEvidence {
-	readonly bytes: Uint8Array
-	readonly rows: readonly StudyEvidence[]
 }
 
 /** Holds a complete execution inventory and its deterministic identity. */

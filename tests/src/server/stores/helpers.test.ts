@@ -66,6 +66,7 @@ import {
 	projectStudyExchangeIdentity,
 	readStudyTrialExchanges,
 	readStudyTrialHistory,
+	readStudyTrialSidecar,
 	readStudyExchanges,
 	readStudyProgress,
 	readStudyProgressAttempt,
@@ -1711,7 +1712,7 @@ describe('readStudyTrialExchanges keyed binding', () => {
 		}
 	}, 20000)
 
-	it('reuses verified rows only while the evidence file holds their bytes, and refuses an overflowing row', async () => {
+	it('validates the evidence file on every read, and refuses an overflowing row', async () => {
 		const scratch = createScratch()
 		try {
 			const retained = await retainStudyExchangeFixture(join(scratch.path, 'recorded'))
@@ -1725,20 +1726,10 @@ describe('readStudyTrialExchanges keyed binding', () => {
 			const path = join(result.directory, 'execution', 'trials', trial, 'evidence.jsonl')
 			const bytes = await readFile(path)
 			await expect(
-				readStudyTrialExchanges(result.directory, result.manifest, trial, file, {
-					bytes,
-					rows: [],
-				}),
-			).rejects.toMatchObject({
-				code: 'CUSTODY',
-				message: 'Exchange sidecar and evidence ordinals do not join exactly',
-			})
-			await expect(
-				readStudyTrialExchanges(result.directory, result.manifest, trial, file, {
-					bytes: Buffer.concat([bytes, Buffer.from('\n')]),
-					rows: [],
-				}),
-			).resolves.toBeDefined()
+				readStudyTrialExchanges(result.directory, result.manifest, trial, file),
+			).resolves.toHaveLength(
+				(await readStudyTrialSidecar(result.directory, result.manifest, trial, file)).length,
+			)
 			await writeFile(
 				path,
 				Buffer.concat([bytes, Buffer.from('{"event":"saved","goal":"write","value":-1e999}\n')]),
@@ -1746,6 +1737,55 @@ describe('readStudyTrialExchanges keyed binding', () => {
 			await expect(
 				readStudyTrialExchanges(result.directory, result.manifest, trial, file),
 			).rejects.toMatchObject({ code: 'CUSTODY', message: 'Evidence refers to an invalid goal' })
+		} finally {
+			scratch.destroy()
+		}
+	}, 20000)
+})
+
+describe('readStudyTrialSidecar', () => {
+	it('returns the declared rows without reading evidence, and refuses changed bytes or a foreign declaration', async () => {
+		const scratch = createScratch()
+		try {
+			const retained = await retainStudyExchangeFixture(join(scratch.path, 'recorded'))
+			await retained.store.seal()
+			const result = await readStudyResult(retained.directory)
+			if (result.status !== 'sealed') throw new Error('Missing sealed recording')
+			const trial = requireValue(result.manifest.schedule[0]).id
+			const file = requireValue(
+				result.seal.files.find((entry) => entry.path === `trials/${trial}/exchanges.jsonl`),
+			)
+			await writeFile(
+				join(result.directory, 'execution', 'trials', trial, 'evidence.jsonl'),
+				'{"event":"saved","goal":"write","value":-1e999}\n',
+			)
+			const rows = await readStudyTrialSidecar(result.directory, result.manifest, trial, file)
+			expect(rows[0]).toMatchObject({ phase: 'declaration', trial })
+			expect(rows.at(-1)?.phase).toBe('complete')
+			await expect(
+				readStudyTrialExchanges(result.directory, result.manifest, trial, file),
+			).rejects.toMatchObject({ code: 'CUSTODY', message: 'Evidence refers to an invalid goal' })
+			const record = requireValue(result.manifest.record)
+			await expect(
+				readStudyTrialSidecar(
+					result.directory,
+					{ ...result.manifest, record: { ...record, calls: record.calls + 1 } },
+					trial,
+					file,
+				),
+			).rejects.toMatchObject({
+				code: 'CUSTODY',
+				message: 'Exchange declaration differs from its trial',
+			})
+			await expect(
+				readStudyTrialSidecar(result.directory, result.manifest, trial, {
+					...file,
+					digest: '0'.repeat(64),
+				}),
+			).rejects.toMatchObject({
+				code: 'CUSTODY',
+				message: 'Exchange sidecar changed during reading',
+			})
 		} finally {
 			scratch.destroy()
 		}
