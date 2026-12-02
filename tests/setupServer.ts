@@ -19,6 +19,7 @@ import type {
 	StudyContext,
 	StudyCriterion,
 	StudyEvidence,
+	StudyIdentity,
 	StudyLabelSheet,
 	StudyManifest,
 	StudyObservation,
@@ -178,13 +179,19 @@ import {
 	terminateStudyChild,
 } from '../src/server/processes/helpers.js'
 import { ArtifactLoader } from '../src/server/artifacts/ArtifactLoader.js'
+import { relocateArtifactPath } from '../src/server/artifacts/helpers.js'
 import { StudyChannel } from '../src/server/processes/StudyChannel.js'
 import { StudyCommand } from '../src/server/commands/StudyCommand.js'
 import { STUDY_TASK_DURATION, STUDY_WORKER_OPERATION } from '../src/server/processes/constants.js'
 import { STUDY_LAUNCH_BYTES } from '../src/server/launchers/constants.js'
 import { createStudyInstall } from '../src/server/launchers/factories.js'
 import { StudyInstall } from '../src/server/launchers/StudyInstall.js'
-import { collectStudyEvidence, readStudyClosure } from '../src/server/commands/helpers.js'
+import {
+	buildStudyFreezeOptions,
+	collectStudyEvidence,
+	readStudyClosure,
+	resolveStudyProfile,
+} from '../src/server/commands/helpers.js'
 import { StudyResultStore } from '../src/server/stores/StudyResultStore.js'
 import { StudyAssessmentStore } from '../src/server/stores/StudyAssessmentStore.js'
 import { StudyExchangeSink } from '../src/server/stores/StudyExchangeSink.js'
@@ -2129,6 +2136,82 @@ export function driveStudyArtifactOpen(
 		error: refusal,
 		evaluated: Object.freeze(value.evaluated.filter(isString)),
 	})
+}
+
+/** Writes the declarations the `freeze` command captures beside an opening fixture and returns the selection that command builds for it.
+ * @remarks
+ * The declarations hold inert bytes: the selection copies them as assets, and no inventory parses them.
+ * @param fixture - The fixture `writeStudyArtifactOpen` wrote.
+ * @returns The role entries, the profile roots with the runtime root, the adapter source, and the instrument entry and declarations as assets.
+ */
+export function writeStudyArtifactFreeze(fixture: StudyArtifactOpenFixture): ArtifactLoaderOptions {
+	const definition = buildStudyDefinition()
+	const profile = fixture.options.profile
+	for (const path of [
+		'studies/fixture/study.json',
+		`studies/fixture/${definition.rubric}`,
+		`adapter/profiles/${profile.name}.json`,
+		...definition.scenarios.map((id) => `adapter/scenarios/${id}.json`),
+	])
+		fixture.scratch.write(path, '{}\n')
+	return buildStudyFreezeOptions(
+		fixture.scratch.path,
+		fixture.options.entry,
+		{ target: 'fixture', profile: profile.name },
+		{ bundle: dirname(fixture.options.adapter), definition, profile },
+	)
+}
+
+/** Materializes a selection of an opening fixture into the `closure` directory of its scratch and returns loader options that open the relocated bytes.
+ * @remarks
+ * The adapter keeps its original path when the selection holds no source. The closure record's
+ * identities and fingerprint are inert, because the artifact loader reads only its physical closure.
+ * @param fixture - The fixture `writeStudyArtifactOpen` wrote.
+ * @param selection - The population to copy, such as the one `writeStudyArtifactFreeze` returns.
+ * @returns The loader options that select the closure.
+ */
+export async function freezeStudyArtifactOpen(
+	fixture: StudyArtifactOpenFixture,
+	selection: ArtifactLoaderOptions,
+): Promise<StudyArtifactLoaderOptions> {
+	const options = fixture.options
+	const closure = await new ArtifactLoader(selection).materialize(
+		join(fixture.scratch.path, 'closure'),
+	)
+	const root = relocateArtifactPath(closure, options.root)
+	const entry = relocateArtifactPath(closure, options.entry)
+	const digest = 'a'.repeat(64)
+	const identity: StudyIdentity = {
+		runtime: digest,
+		content: digest,
+		agent: digest,
+		subject: digest,
+		provider: digest,
+		instrument: digest,
+		fixtures: digest,
+		profile: digest,
+	}
+	// The `resolveStudyProfile` helper refuses the inert daemon executable, which no artifact inventory reads.
+	const { daemon: _daemon, ...provider } = requireValue(options.profile.provider)
+	return {
+		entry,
+		root,
+		adapter:
+			selection.source === undefined
+				? options.adapter
+				: relocateArtifactPath(closure, options.adapter),
+		profile: resolveStudyProfile(options.root, { ...options.profile, provider }, closure),
+		closure: {
+			closure,
+			root,
+			entry,
+			target: 'fixture',
+			profile: options.profile.name,
+			source: identity,
+			identity,
+			fingerprint: digest,
+		},
+	}
 }
 
 /** Declares one native execution population a bench reads: its name, the trial population, and the work each goal does. */

@@ -1,6 +1,6 @@
 import { requireValue } from '@orkestrel/test'
 import { createScratch } from '@orkestrel/test/server'
-import { readFileSync, realpathSync } from 'node:fs'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ArtifactError } from '../../../../src/server/artifacts/errors.js'
@@ -20,6 +20,8 @@ import {
 	STUDY_ARTIFACT_DRIFT_POINTS,
 	STUDY_ARTIFACT_DRIFTS,
 	driveStudyArtifactOpen,
+	freezeStudyArtifactOpen,
+	writeStudyArtifactFreeze,
 	writeStudyArtifactOpen,
 } from '../../../setupServer.js'
 import { buildStudyProfile } from '../../../setupStudy.js'
@@ -300,6 +302,59 @@ describe('StudyArtifactLoader', () => {
 			await artifacts.inspect()
 			scratch.write('agent/dist/unused.js', 'export const unused = false\n')
 			const refusal: unknown = await artifacts.inspect().catch((error: unknown) => error)
+			expect(refusal).toBeInstanceOf(ArtifactError)
+			expect(refusal).toMatchObject({ code: 'ARTIFACT', message: 'Artifact inventory drifted' })
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('refuses a file the closure gains outside every inventory at the following verify', async () => {
+		const scratch = createScratch()
+		try {
+			const fixture = writeStudyArtifactOpen(scratch)
+			const options = await freezeStudyArtifactOpen(fixture, writeStudyArtifactFreeze(fixture))
+			expect(options.adapter).toBe(join(scratch.path, 'closure', 'adapter', 'index.ts'))
+			const captured = requireValue(options.closure).closure.options
+			const artifacts = new StudyArtifactLoader(options)
+			await artifacts.inspect()
+			const inventory = new ArtifactLoader(captured).inspect()
+			expect(() => artifacts.verify()).not.toThrow()
+			writeFileSync(
+				join(dirname(options.profile.agent), 'index.d.ts'),
+				'export declare const role: string\n',
+			)
+			expect(new ArtifactLoader(captured).inspect()).toEqual(inventory)
+			const refusal: unknown = await Promise.resolve()
+				.then(() => artifacts.verify())
+				.catch((error: unknown) => error)
+			expect(refusal).toBeInstanceOf(ArtifactError)
+			expect(refusal).toMatchObject({
+				code: 'DRIFT',
+				message: 'Artifact closure membership drifted',
+			})
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('refuses adapter source drift outside the closure at the following verify', async () => {
+		const scratch = createScratch()
+		try {
+			const fixture = writeStudyArtifactOpen(scratch)
+			const { source: _source, ...built } = writeStudyArtifactFreeze(fixture)
+			const options = await freezeStudyArtifactOpen(fixture, built)
+			expect(options.adapter).toBe(fixture.options.adapter)
+			const artifacts = new StudyArtifactLoader(options)
+			const identity = await artifacts.inspect()
+			expect(() => artifacts.verify()).not.toThrow()
+			scratch.write('adapter/index.ts', 'export const changed = true\n')
+			expect((await new StudyArtifactLoader(options).inspect()).instrument).not.toBe(
+				identity.instrument,
+			)
+			const refusal: unknown = await Promise.resolve()
+				.then(() => artifacts.verify())
+				.catch((error: unknown) => error)
 			expect(refusal).toBeInstanceOf(ArtifactError)
 			expect(refusal).toMatchObject({ code: 'ARTIFACT', message: 'Artifact inventory drifted' })
 		} finally {
