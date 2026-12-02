@@ -639,7 +639,7 @@ export async function readStudyResult(directory: string): Promise<StudyResultVie
 	)
 		throw new StudyError('CUSTODY', 'Manifest changed during inventory reading')
 	const attempts: StudyAttempt[] = []
-	// A recorded trial's evidence digest and the dispatch and wire rows its sidecar join reads, reused while the file still holds that digest.
+	// A recorded trial's evidence digest and the dispatch and wire rows its sidecar join reads.
 	const verified = new Map<string, readonly [string, readonly StudyEvidence[]]>()
 	for (const trial of manifest.schedule) {
 		const evidence = files.find((entry) => entry.path === `trials/${trial.id}/evidence.jsonl`)
@@ -710,12 +710,10 @@ export async function readStudyResult(directory: string): Promise<StudyResultVie
 				manifest.bounds.trial.bytes,
 			)
 			const [digest, evidence] = verified.get(trial.id) ?? []
-			validateStudyExchangeEvidence(
-				rows,
-				evidence !== undefined && hashStudyBytes(bytes) === digest
-					? evidence
-					: validateStudyEvidenceBytes(bytes, manifest, trial.id),
-			)
+			// No test drives this refusal: no real seam changes the file between this call's two reads; an injected reader would add one.
+			if (evidence === undefined || hashStudyBytes(bytes) !== digest)
+				throw new StudyError('CUSTODY', 'Evidence changed during reading')
+			validateStudyExchangeEvidence(rows, evidence)
 		}
 	}
 	return Object.freeze({
@@ -1484,12 +1482,21 @@ export function validateStudyExchangeEvidence(
  * @param manifest - The verified manifest declaring recording and bounds.
  * @param trial - The exact scheduled trial id.
  * @param file - The inventory identity read for this sidecar.
+ * @param evidence - The inventory identity read for the trial's evidence file.
  * @returns Complete rows after byte, declaration and evidence joins.
+ * @throws StudyError - Thrown with `CUSTODY` when either identity names another file, either file's bytes differ from its identity, or the sidecar's declaration, the evidence, or their join is invalid.
  * @example
  * ```ts
  * declare const result: StudySealedResult
  * declare const file: StudyFile
- * const rows = await readStudyTrialExchanges(result.directory, result.manifest, 'r1-s1-a1', file)
+ * declare const evidence: StudyFile
+ * const rows = await readStudyTrialExchanges(
+ * 	result.directory,
+ * 	result.manifest,
+ * 	'r1-s1-a1',
+ * 	file,
+ * 	evidence,
+ * )
  * rows.at(-1)?.phase // 'complete'
  * ```
  */
@@ -1498,13 +1505,18 @@ export async function readStudyTrialExchanges(
 	manifest: StudyManifest,
 	trial: string,
 	file: StudyFile,
+	evidence: StudyFile,
 ): Promise<readonly StudyExchangeRow[]> {
+	if (evidence.path !== `trials/${trial}/evidence.jsonl`)
+		throw new StudyError('CUSTODY', 'Evidence identity names another file')
 	const rows = await readStudyTrialSidecar(directory, manifest, trial, file)
-	const evidence = await readStudyBytes(
+	const bytes = await readStudyBytes(
 		join(directory, 'execution', 'trials', trial, 'evidence.jsonl'),
 		manifest.bounds.trial.bytes,
 	)
-	validateStudyExchangeEvidence(rows, validateStudyEvidenceBytes(evidence, manifest, trial))
+	if (bytes.length !== evidence.bytes || hashStudyBytes(bytes) !== evidence.digest)
+		throw new StudyError('CUSTODY', 'Evidence changed during reading')
+	validateStudyExchangeEvidence(rows, validateStudyEvidenceBytes(bytes, manifest, trial))
 	return rows
 }
 
@@ -1567,7 +1579,7 @@ export async function readStudyTrialSidecar(
  * @param result - The sealed execution a `readStudyResult` call returned.
  * @param trial - The scheduled trial id.
  * @returns Complete ordered request and response pairs with the sidecar's sealed file identity and the result's seal.
- * @throws StudyError - Thrown with `CUSTODY` when the trial holds no sealed sidecar, the sidecar's bytes differ from its sealed digest, or its rows, boundaries, or evidence join are invalid.
+ * @throws StudyError - Thrown with `CUSTODY` when the trial holds no sealed sidecar or evidence file, either file's bytes differ from its sealed digest, or its rows, boundaries, or evidence join are invalid.
  * @example
  * ```ts
  * declare const result: StudySealedResult
@@ -1582,7 +1594,18 @@ export async function readStudyTrialHistory(
 	const file = result.seal.files.find((entry) => entry.path === `trials/${trial}/exchanges.jsonl`)
 	if (file === undefined)
 		throw new StudyError('CUSTODY', 'Recorded trial is missing its exchange sidecar')
-	const rows = await readStudyTrialExchanges(result.directory, result.manifest, trial, file)
+	const evidence = result.seal.files.find(
+		(entry) => entry.path === `trials/${trial}/evidence.jsonl`,
+	)
+	if (evidence === undefined)
+		throw new StudyError('CUSTODY', 'Sealed trial is missing its evidence file')
+	const rows = await readStudyTrialExchanges(
+		result.directory,
+		result.manifest,
+		trial,
+		file,
+		evidence,
+	)
 	const declaration = rows[0]
 	const completion = rows.at(-1)
 	if (declaration?.phase !== 'declaration' || completion?.phase !== 'complete')

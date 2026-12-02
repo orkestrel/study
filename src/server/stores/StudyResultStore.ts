@@ -12,7 +12,7 @@ import { StudyError } from '@src/core'
 import { canonicalStringify } from '@orkestrel/contract'
 import { mkdir, open } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { decodeStudyJSON, encodeStudyJSON } from '../helpers.js'
+import { decodeStudyJSON, encodeStudyJSON, hashStudyBytes } from '../helpers.js'
 import { STUDY_ATTEMPT_PART, STUDY_CUSTODY_BYTES } from './constants.js'
 import {
 	checkStudyDirectory,
@@ -230,20 +230,25 @@ export class StudyResultStore implements StudyResultStoreInterface {
 			)
 				throw new StudyError('CUSTODY', 'Execution inventory is incomplete')
 			for (const trial of this.#manifest.schedule) {
+				const evidence = files.find((entry) => entry.path === `trials/${trial.id}/evidence.jsonl`)
+				// No test drives this refusal: only a write between the inventory read above and this scan reaches it, and no real seam orders one.
+				if (evidence === undefined)
+					throw new StudyError('CUSTODY', 'Execution inventory is missing trial evidence')
 				if (this.#manifest.record !== undefined) {
 					const file = files.find((entry) => entry.path === `trials/${trial.id}/exchanges.jsonl`)
 					if (file === undefined || !this.#exchanges.has(trial.id))
 						throw new StudyError('CUSTODY', 'Recorded trial has no reserved complete sidecar')
-					await readStudyTrialExchanges(this.#directory, this.#manifest, trial.id, file)
-				}
-				validateStudyEvidenceBytes(
-					await readStudyBytes(
+					await readStudyTrialExchanges(this.#directory, this.#manifest, trial.id, file, evidence)
+				} else {
+					const bytes = await readStudyBytes(
 						join(this.#directory, 'execution', 'trials', trial.id, 'evidence.jsonl'),
 						this.#manifest.bounds.trial.bytes,
-					),
-					this.#manifest,
-					trial.id,
-				)
+					)
+					// No test drives this refusal: only a write between the scan and this read reaches it, and no real seam orders one.
+					if (bytes.length !== evidence.bytes || hashStudyBytes(bytes) !== evidence.digest)
+						throw new StudyError('CUSTODY', 'Evidence changed during reading')
+					validateStudyEvidenceBytes(bytes, this.#manifest, trial.id)
+				}
 			}
 			const seal: StudySeal = Object.freeze({
 				result: this.#manifest.id,

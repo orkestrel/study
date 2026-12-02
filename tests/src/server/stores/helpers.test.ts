@@ -1666,7 +1666,7 @@ describe('publishStudyBytes', () => {
 	}, 10000)
 })
 
-describe('readStudyTrialExchanges keyed binding', () => {
+describe('readStudyTrialExchanges', () => {
 	it('refuses a manifest whose keyed source its sidecar does not declare', async () => {
 		const scratch = createScratch()
 		try {
@@ -1684,8 +1684,11 @@ describe('readStudyTrialExchanges keyed binding', () => {
 			const file = requireValue(
 				result.seal.files.find((entry) => entry.path === `trials/${trial}/exchanges.jsonl`),
 			)
+			const evidence = requireValue(
+				result.seal.files.find((entry) => entry.path === `trials/${trial}/evidence.jsonl`),
+			)
 			await expect(
-				readStudyTrialExchanges(result.directory, result.manifest, trial, file),
+				readStudyTrialExchanges(result.directory, result.manifest, trial, file, evidence),
 			).resolves.toBeDefined()
 			await expect(
 				readStudyTrialExchanges(
@@ -1702,6 +1705,7 @@ describe('readStudyTrialExchanges keyed binding', () => {
 					},
 					trial,
 					file,
+					evidence,
 				),
 			).rejects.toMatchObject({
 				code: 'CUSTODY',
@@ -1712,7 +1716,7 @@ describe('readStudyTrialExchanges keyed binding', () => {
 		}
 	}, 20000)
 
-	it('validates the evidence file on every read, and refuses an overflowing row', async () => {
+	it('refuses an evidence identity that names another file before reading, and evidence whose bytes differ from its identity, and validates evidence that matches it', async () => {
 		const scratch = createScratch()
 		try {
 			const retained = await retainStudyExchangeFixture(join(scratch.path, 'recorded'))
@@ -1723,19 +1727,43 @@ describe('readStudyTrialExchanges keyed binding', () => {
 			const file = requireValue(
 				result.seal.files.find((entry) => entry.path === `trials/${trial}/exchanges.jsonl`),
 			)
+			const evidence = requireValue(
+				result.seal.files.find((entry) => entry.path === `trials/${trial}/evidence.jsonl`),
+			)
 			const path = join(result.directory, 'execution', 'trials', trial, 'evidence.jsonl')
 			const bytes = await readFile(path)
 			await expect(
-				readStudyTrialExchanges(result.directory, result.manifest, trial, file),
+				readStudyTrialExchanges(result.directory, result.manifest, trial, file, evidence),
 			).resolves.toHaveLength(
 				(await readStudyTrialSidecar(result.directory, result.manifest, trial, file)).length,
 			)
-			await writeFile(
-				path,
-				Buffer.concat([bytes, Buffer.from('{"event":"saved","goal":"write","value":-1e999}\n')]),
-			)
 			await expect(
-				readStudyTrialExchanges(result.directory, result.manifest, trial, file),
+				readStudyTrialExchanges(
+					result.directory,
+					result.manifest,
+					trial,
+					{ ...file, digest: '0'.repeat(64) },
+					{ ...evidence, path: `trials/${trial}/attempt.json` },
+				),
+			).rejects.toMatchObject({ code: 'CUSTODY', message: 'Evidence identity names another file' })
+			await writeFile(path, Buffer.concat([Buffer.from(' '), bytes.subarray(1)]))
+			await expect(
+				readStudyTrialExchanges(result.directory, result.manifest, trial, file, evidence),
+			).rejects.toMatchObject({ code: 'CUSTODY', message: 'Evidence changed during reading' })
+			const overflowing = Buffer.concat([
+				bytes,
+				Buffer.from('{"event":"saved","goal":"write","value":-1e999}\n'),
+			])
+			await writeFile(path, overflowing)
+			await expect(
+				readStudyTrialExchanges(result.directory, result.manifest, trial, file, evidence),
+			).rejects.toMatchObject({ code: 'CUSTODY', message: 'Evidence changed during reading' })
+			await expect(
+				readStudyTrialExchanges(result.directory, result.manifest, trial, file, {
+					path: evidence.path,
+					bytes: overflowing.length,
+					digest: hashStudyBytes(overflowing),
+				}),
 			).rejects.toMatchObject({ code: 'CUSTODY', message: 'Evidence refers to an invalid goal' })
 		} finally {
 			scratch.destroy()
@@ -1762,9 +1790,12 @@ describe('readStudyTrialSidecar', () => {
 			const rows = await readStudyTrialSidecar(result.directory, result.manifest, trial, file)
 			expect(rows[0]).toMatchObject({ phase: 'declaration', trial })
 			expect(rows.at(-1)?.phase).toBe('complete')
+			const evidence = requireValue(
+				result.seal.files.find((entry) => entry.path === `trials/${trial}/evidence.jsonl`),
+			)
 			await expect(
-				readStudyTrialExchanges(result.directory, result.manifest, trial, file),
-			).rejects.toMatchObject({ code: 'CUSTODY', message: 'Evidence refers to an invalid goal' })
+				readStudyTrialExchanges(result.directory, result.manifest, trial, file, evidence),
+			).rejects.toMatchObject({ code: 'CUSTODY', message: 'Evidence changed during reading' })
 			const record = requireValue(result.manifest.record)
 			await expect(
 				readStudyTrialSidecar(
@@ -1793,7 +1824,7 @@ describe('readStudyTrialSidecar', () => {
 })
 
 describe('readStudyTrialHistory', () => {
-	it('reads the history a verification returns without verifying the result again, and refuses a changed sidecar', async () => {
+	it('reads the history a verification returns without verifying the result again, and refuses changed evidence, a missing evidence identity, or a changed sidecar', async () => {
 		const scratch = createScratch()
 		try {
 			const retained = await retainStudyExchangeFixture(
@@ -1813,6 +1844,37 @@ describe('readStudyTrialHistory', () => {
 			await writeFile(attempt, `${await readFile(attempt, 'utf8')} `)
 			await expect(readStudyExchanges(result, trial)).rejects.toMatchObject({ code: 'CUSTODY' })
 			expect(await readStudyTrialHistory(result, trial)).toEqual(history)
+			const evidence = join(retained.directory, 'execution', 'trials', trial, 'evidence.jsonl')
+			const original = await readFile(evidence)
+			await writeFile(evidence, Buffer.concat([original, Buffer.from(' ')]))
+			await expect(readStudyTrialHistory(result, trial)).rejects.toMatchObject({
+				code: 'CUSTODY',
+				message: 'Evidence changed during reading',
+			})
+			await writeFile(evidence, Buffer.concat([Buffer.from(' '), original.subarray(1)]))
+			await expect(readStudyTrialHistory(result, trial)).rejects.toMatchObject({
+				code: 'CUSTODY',
+				message: 'Evidence changed during reading',
+			})
+			await writeFile(evidence, original)
+			expect(await readStudyTrialHistory(result, trial)).toEqual(history)
+			await expect(
+				readStudyTrialHistory(
+					{
+						...result,
+						seal: {
+							...result.seal,
+							files: result.seal.files.filter(
+								(entry) => entry.path !== `trials/${trial}/evidence.jsonl`,
+							),
+						},
+					},
+					trial,
+				),
+			).rejects.toMatchObject({
+				code: 'CUSTODY',
+				message: 'Sealed trial is missing its evidence file',
+			})
 			const sidecar = join(retained.directory, 'execution', 'trials', trial, 'exchanges.jsonl')
 			await writeFile(sidecar, `${await readFile(sidecar, 'utf8')} `)
 			await expect(readStudyTrialHistory(result, trial)).rejects.toMatchObject({
