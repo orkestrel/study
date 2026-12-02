@@ -43,6 +43,7 @@ import {
  */
 export class StudyAssessmentStore {
 	readonly #result: StudySealedResult
+	readonly #grades: string
 	readonly #rubric: StudyRubric
 	readonly #rubricBytes: Uint8Array
 	readonly #rubricDigest: string
@@ -73,6 +74,8 @@ export class StudyAssessmentStore {
 		)
 			throw new StudyError('CAPACITY', 'Imported grading bytes exceed the metadata allowance')
 		this.#result = options.result
+		// Fixed here, so after construction only a verification reads the result's directory.
+		this.#grades = join(options.result.directory, 'grades')
 		this.#rubricBytes = new Uint8Array(options.rubric)
 		this.#rubricDigest = hashStudyBytes(this.#rubricBytes)
 		this.#rubric = parseStudyRubric(decodeStudyJSON(this.#rubricBytes))
@@ -156,7 +159,7 @@ export class StudyAssessmentStore {
 
 	// Reads a version after a check of the execution its caller ran, and checks the execution again after reading it.
 	async #read(id: string): Promise<StudyAssessment | undefined> {
-		const directory = join(this.#result.directory, 'grades', id)
+		const directory = join(this.#grades, id)
 		try {
 			await lstat(directory)
 		} catch (error) {
@@ -229,14 +232,13 @@ export class StudyAssessmentStore {
 			throw new StudyError('EVIDENCE', 'Grading does not bind the imported artifact bytes')
 		this.#validate(assessment, this.#rubric, this.#labels, this.#packet)
 		const id = hashStudyBytes(bytes)
-		const root = join(this.#result.directory, 'grades')
 		try {
-			await mkdir(root)
+			await mkdir(this.#grades)
 		} catch (error) {
 			if (!matchesSystemError(error, 'EEXIST')) throw error
 		}
-		await checkStudyDirectory(root)
-		const directory = join(root, id)
+		await checkStudyDirectory(this.#grades)
+		const directory = join(this.#grades, id)
 		try {
 			await mkdir(directory)
 		} catch (error) {

@@ -272,12 +272,13 @@ describe('StudyGradingStore', () => {
 				result: buildStudyObservedResult(retained, reads.handler),
 				rubric: encodeStudyJSON(rubric),
 			})
-			// Each verification reads the result directory once, and a write and a read each join one path from it.
+			// After construction, only a verification reads the result directory, once each.
+			reads.clear()
 			const id = await grades.write(buildCustodyAssessment(retained, rubric))
-			expect(reads.count).toBe(4)
+			expect(reads.count).toBe(2)
 			reads.clear()
 			await grades.read(id)
-			expect(reads.count).toBe(3)
+			expect(reads.count).toBe(2)
 		} finally {
 			scratch.destroy()
 		}
