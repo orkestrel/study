@@ -1,7 +1,7 @@
 import type { StudyChannelOptions, StudyFrame, StudyOperation, StudyResponse } from './types.js'
 import type { JSONValue } from '@orkestrel/contract'
 import { StudyControl, failureToStudyError, readStudyFailure } from '@src/core'
-import { STUDY_FRAME_BYTES, STUDY_PENDING_LIMIT } from './constants.js'
+import { STUDY_FRAME_BYTES, STUDY_PENDING_LIMIT, STUDY_PROGRESS_BYTES } from './constants.js'
 import { createStudyProcessFailure, valueToWire } from './helpers.js'
 import { isStudyFrame, isStudyProcessFailure } from './validators.js'
 
@@ -77,6 +77,16 @@ export class StudyChannel {
 		)
 	}
 
+	/** Sends a bounded lightweight progress notification without blocking or consuming request quota.
+	 * @param value - Bounded milestone payload without prompt or response text.
+	 */
+	progress(value: JSONValue): void {
+		if (this.#control.failure !== undefined) return
+		const frame: StudyFrame = { id: 0, operation: 'progress', value }
+		if (Buffer.byteLength(JSON.stringify(frame)) > STUDY_PROGRESS_BYTES) return
+		void this.#send(frame).catch(() => undefined)
+	}
+
 	/** Removes endpoint handlers and rejects all unresolved calls.
 	 * @param error - The first transport or owning lifecycle failure.
 	 */
@@ -120,6 +130,16 @@ export class StudyChannel {
 			if (value.id !== 0)
 				throw failureToStudyError(createStudyProcessFailure('Foreign study cancellation'))
 			this.#options.abort(value.value)
+			return
+		}
+		if (value.operation === 'progress') {
+			if (value.id !== 0 || Buffer.byteLength(JSON.stringify(value)) > STUDY_PROGRESS_BYTES)
+				throw failureToStudyError(createStudyProcessFailure('Malformed study progress frame'))
+			try {
+				this.#options.progress?.(value.value)
+			} catch {
+				/* Progress observer faults never close the IPC channel. */
+			}
 			return
 		}
 		if (value.operation === 'reply' || value.operation === 'error') {

@@ -1,6 +1,7 @@
 import type {
 	StudyFailure,
 	StudyProduct,
+	StudySeriesEvent,
 	StudySessionInterface,
 } from '../../../../src/core/types.js'
 import type { JSONValue } from '@orkestrel/contract'
@@ -588,5 +589,56 @@ describe('StudySeries', () => {
 				signal: new AbortController().signal,
 			}).execute(),
 		).rejects.toMatchObject({ code: 'CONFIG' })
+	})
+
+	it('emits start, trial, goal, exchange, budget, and done milestones without prompt or response text and isolates observer faults', async () => {
+		const manifest = buildCompactCustodyManifest()
+		const events = createRecorder<readonly [StudySeriesEvent]>()
+		const driver = createStudyDriverFixture({
+			execute: async (goal, context): Promise<StudyProduct> => {
+				const ticket = await context.meter.admit({ role: 'agent', tokens: 5, bytes: 16 })
+				ticket.finish({ role: 'agent', calls: 1, tokens: 3, bytes: 12, duration: 1 })
+				return { value: `SECRET_PRODUCT_${goal.id}`, partial: false }
+			},
+		})
+		const attempts = await new StudySeries({
+			manifest,
+			driver: driver.driver,
+			store: createStudyStoreFixture().store,
+			signal: new AbortController().signal,
+			observer: (event) => {
+				events.handler(event)
+				throw new Error('observer fault ignored')
+			},
+		}).execute()
+		expect(attempts.every((attempt) => attempt.failure === undefined)).toBe(true)
+		const recorded = events.calls.map(([event]) => event)
+		expect(recorded[0]).toEqual({
+			event: 'start',
+			study: manifest.definition.name,
+			total: manifest.schedule.length,
+			goals: manifest.schedule.length * 2,
+		})
+		expect(recorded.at(-1)).toMatchObject({
+			event: 'done',
+			total: manifest.schedule.length,
+			completed: manifest.schedule.length,
+			failed: 0,
+		})
+		expect(recorded.some((entry) => entry.event === 'trial' && entry.state === 'start')).toBe(true)
+		expect(recorded.some((entry) => entry.event === 'trial' && entry.state === 'finish')).toBe(true)
+		expect(recorded.some((entry) => entry.event === 'goal' && entry.state === 'start')).toBe(true)
+		expect(recorded.some((entry) => entry.event === 'goal' && entry.state === 'finish')).toBe(true)
+		expect(
+			recorded.some(
+				(entry) =>
+					entry.event === 'exchange' &&
+					entry.state === 'finish' &&
+					entry.role === 'agent' &&
+					entry.tokens === 3,
+			),
+		).toBe(true)
+		expect(recorded.some((entry) => entry.event === 'budget' && entry.label === 'Goal')).toBe(true)
+		expect(JSON.stringify(recorded)).not.toContain('SECRET_PRODUCT')
 	})
 })

@@ -203,7 +203,8 @@ export const STUDY_PROGRESS_REFUSALS = Object.freeze([
 	{
 		name: 'unknown flag',
 		tokens: ['progress', 'result', '--unknown', 'x'],
-		message: /^"--unknown" is not a progress flag; accepts --from\. study progress <result>/,
+		message:
+			/^"--unknown" is not a progress flag; accepts --from, --follow, --format\. study progress <result>/,
 	},
 	{
 		name: 'missing goal',

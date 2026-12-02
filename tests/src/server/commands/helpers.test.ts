@@ -58,6 +58,12 @@ import {
 	computeStudyReport,
 	computeStudySetup,
 	computeStudySpread,
+	formatStudyProgressAdvance,
+	formatStudyProgressSnapshot,
+	formatStudySeriesLine,
+	formatStudyTraceLine,
+	isStudyContainedPath,
+	resolveStudyPhysicalPath,
 	computeStudyWireUsage,
 	computeStudyAttributions,
 	normalizeStudyPath,
@@ -1419,5 +1425,60 @@ describe('study history helpers', () => {
 			buildStudyCostFixture(0),
 		])
 		expect(computeStudyHistory([])).toEqual([])
+	})
+})
+
+describe('progress presentation and containment helpers', () => {
+	it('detects equal and nested trace paths lexically and physically while admitting sibling paths', () => {
+		const scratch = createScratch()
+		try {
+			const result = join(scratch.path, 'result')
+			expect(isStudyContainedPath(result, result)).toBe(true)
+			expect(isStudyContainedPath(result, join(result, 'trace.ndjson'))).toBe(true)
+			expect(isStudyContainedPath(result, join(result, 'execution', 'trace.ndjson'))).toBe(true)
+			expect(isStudyContainedPath(result, join(scratch.path, 'trace.ndjson'))).toBe(false)
+			expect(isStudyContainedPath(join(scratch.path, 'Run1'), join(scratch.path, 'run1'))).toBe(
+				process.platform === 'win32',
+			)
+			expect(
+				isStudyContainedPath(
+					join(scratch.path, 'Run1'),
+					join(scratch.path, 'run1', 'trace.ndjson'),
+				),
+			).toBe(process.platform === 'win32')
+			expect(resolveStudyPhysicalPath(join(result, 'nested', 'trace.ndjson'))).toContain(
+				'trace.ndjson',
+			)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('formats series, trace, advance, and snapshot lines without prompt or response text', () => {
+		expect(formatStudySeriesLine({ event: 'start', study: 's', total: 2, goals: 4 })).toContain(
+			'[study] start s trials=0/2 goals=4',
+		)
+		expect(
+			formatStudyTraceLine(
+				{ event: 'record', goal: 'write', dispatch: 1, estimate: 12, projected: 24 },
+				'r1-s1-a1',
+			),
+		).toBe('[study] r1-s1-a1 write dispatch=1 estimate=12 cost=24')
+		expect(
+			formatStudyProgressAdvance(
+				{ event: 'evidence', trial: 'r1-s1-a1', goal: 'write', line: 1, name: 'note' },
+				'text',
+			),
+		).toBe('[progress] r1-s1-a1 write #1 note')
+		expect(
+			JSON.parse(
+				formatStudyProgressAdvance({ event: 'seal', id: 'run-1', sealed: true }, 'ndjson'),
+			),
+		).toEqual({ event: 'seal', id: 'run-1', sealed: true })
+		const snapshotLines = formatStudyProgressSnapshot(
+			{ id: 'run-1', sealed: true, trials: [] },
+			'text',
+		)
+		expect(snapshotLines).toEqual(['[progress] run-1 sealed=true trials=0'])
 	})
 })

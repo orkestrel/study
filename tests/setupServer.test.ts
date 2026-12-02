@@ -672,7 +672,7 @@ describe('study server fixtures', () => {
 		try {
 			const entry = writeStudyLauncherEntry(scratch, 20000, "finish(7, 'answer')")
 			expect(readStudyCommands(scratch)).toEqual([])
-			const result = spawnSync(process.execPath, [entry, 'study-command', 'check', 'files'], {
+			const result = spawnSync(process.execPath, [entry, 'command', 'check', 'files'], {
 				encoding: 'utf8',
 				timeout: 10000,
 				windowsHide: true,
@@ -689,7 +689,7 @@ describe('study server fixtures', () => {
 		const scratch = createScratch()
 		try {
 			const entry = writeStudyCheckEntry(scratch, 86400000)
-			const checked = spawnSync(process.execPath, [entry, 'study-command', 'check', 'files'], {
+			const checked = spawnSync(process.execPath, [entry, 'command', 'check', 'files'], {
 				encoding: 'utf8',
 				timeout: 10000,
 				windowsHide: true,
@@ -700,7 +700,7 @@ describe('study server fixtures', () => {
 				isRecord(reply) && isStudyAllowance(reply.bounds) && reply.bounds.series.duration,
 			).toBe(86400000)
 			expect(isRecord(reply) && reply.fingerprint).toBe(STUDY_CHECK_FINGERPRINT)
-			const executed = spawnSync(process.execPath, [entry, 'study-command', 'execute', 'files'], {
+			const executed = spawnSync(process.execPath, [entry, 'command', 'execute', 'files'], {
 				encoding: 'utf8',
 				timeout: 10000,
 				windowsHide: true,
@@ -786,28 +786,24 @@ describe('study server fixtures', () => {
 			const entry = writeStudyBurstEntry(scratch)
 			const burst = spawnSync(
 				process.execPath,
-				[entry, 'study-command', 'check', 'files', '--profile', 'burst'],
+				[entry, 'command', 'check', 'files', '--profile', 'burst'],
 				{ timeout: 15000, windowsHide: true, maxBuffer: STUDY_LAUNCH_BYTES * 2 },
 			)
 			expect(burst.status).toBe(0)
 			expect(burst.stdout.byteLength).toBe(STUDY_LAUNCH_BYTES + 1)
 			const held = spawnSync(
 				process.execPath,
-				[entry, 'study-command', 'check', 'files', '--profile', 'hold'],
+				[entry, 'command', 'check', 'files', '--profile', 'hold'],
 				{ encoding: 'utf8', timeout: 15000, windowsHide: true },
 			)
 			const reply: unknown = JSON.parse(held.stdout)
 			expect(held.status).toBe(0)
 			expect(isRecord(reply) && reply.fingerprint).toBe(STUDY_CHECK_FINGERPRINT)
-			const executed = spawnSync(
-				process.execPath,
-				[entry, 'study-command', ...STUDY_BURST_ARGUMENTS],
-				{
-					encoding: 'utf8',
-					timeout: 15000,
-					windowsHide: true,
-				},
-			)
+			const executed = spawnSync(process.execPath, [entry, 'command', ...STUDY_BURST_ARGUMENTS], {
+				encoding: 'utf8',
+				timeout: 15000,
+				windowsHide: true,
+			})
 			expect(executed.status).toBe(0)
 			expect(executed.stdout).toBe('')
 		} finally {

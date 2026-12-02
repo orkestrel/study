@@ -1,7 +1,7 @@
 import type { StudyOllamaRequest } from '../../../../src/server/ollama/types.js'
 import { describe, expect, it } from 'vitest'
 import { captureError, requireValue } from '@orkestrel/test'
-import { extractTiming } from '@orkestrel/ollama'
+import { extractMetrics } from '@orkestrel/ollama'
 import { StudyError } from '../../../../src/core/errors.js'
 import { readStudyFailure } from '../../../../src/core/engines/helpers.js'
 import {
@@ -727,7 +727,7 @@ describe('readStudyOllamaDigest', () => {
 
 describe('timing and raw observations', () => {
 	it('keeps unreported timing members null and lets a throwing extractor observe nothing', () => {
-		const telemetry = extractTiming({
+		const telemetry = extractMetrics({
 			done: true,
 			total_duration: 5,
 			load_duration: -1,
@@ -740,7 +740,7 @@ describe('timing and raw observations', () => {
 			invalid: ['load_duration'],
 		})
 		// An unreported total stays null beside a reported member, never zero.
-		expect(buildStudyOllamaTelemetry(extractTiming({ done: true, load_duration: 7 }))).toEqual({
+		expect(buildStudyOllamaTelemetry(extractMetrics({ done: true, load_duration: 7 }))).toEqual({
 			durations: { total: null, load: 7, prompt: null, decode: null },
 			counts: { prompt: null, decode: null, cached: null },
 			invalid: [],
@@ -752,7 +752,7 @@ describe('timing and raw observations', () => {
 	})
 
 	it('retains every reported timing member of a complete terminal as its literal value', () => {
-		const telemetry = extractTiming({
+		const telemetry = extractMetrics({
 			done: true,
 			total_duration: 1234567,
 			load_duration: 234567,

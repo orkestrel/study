@@ -7,7 +7,7 @@ import { parseJSON, isRecord } from '@orkestrel/contract'
 import { createScratch } from '@orkestrel/test/server'
 import { open, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { extractTiming } from '@orkestrel/ollama'
+import { extractMetrics } from '@orkestrel/ollama'
 import { buildOllamaAnswer, createOllamaFixture } from '@orkestrel/ollama/server'
 import {
 	captureError,
@@ -3468,7 +3468,7 @@ describe('StudyOllamaTransport', () => {
 			observe: true,
 			extract: (record) => {
 				extractions.handler(record)
-				return extractTiming(record)
+				return extractMetrics(record)
 			},
 		})
 		try {

@@ -9,8 +9,8 @@ import type {
 /**
  * Holds the admitted Agent namespace capability an observing provider estimates requests with.
  * @remarks
- * The member has the exact signature of the export of the same name in the selected Agent
- * runtime, and the consumer supplies it from the admitted namespace.
+ * `estimateRequest` mirrors `@orkestrel/agent`'s exported `estimateRequest` function name and signature
+ * verbatim; the consumer supplies it from the admitted namespace.
  */
 export interface StudyAgentEstimator {
 	readonly estimateRequest: typeof estimateRequest
@@ -19,9 +19,9 @@ export interface StudyAgentEstimator {
 /**
  * Holds the admitted Agent namespace capabilities the shared instrumentation invokes.
  * @remarks
- * Each member has the exact signature of the export of the same name in the selected Agent
- * runtime. The consumer supplies the admitted namespace; the instrumentation never imports a
- * runtime value from an installed Agent copy. No Ledger capability is required.
+ * `estimateRequest` and `measureRequest` mirror `@orkestrel/agent`'s exported function names and
+ * signatures verbatim. The consumer supplies the admitted namespace; the instrumentation never
+ * imports a runtime value from an installed Agent copy. No Ledger capability is required.
  */
 export interface StudyAgentRuntime extends StudyAgentEstimator {
 	readonly measureRequest: typeof measureRequest

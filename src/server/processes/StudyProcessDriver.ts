@@ -5,6 +5,7 @@ import type {
 	StudyProcessOptions,
 	StudyTrialPreparationFunction,
 } from './types.js'
+import type { StudyAgentTraceObserver } from '../agents/types.js'
 import { StudyError } from '@src/core'
 import { isFunction } from '@orkestrel/contract'
 import {
@@ -28,14 +29,17 @@ import { StudyProcessSession } from './StudyProcessSession.js'
 export class StudyProcessDriver implements StudyDriverInterface {
 	#options: StudyProcessOptions
 	readonly #prepare: StudyTrialPreparationFunction | undefined
+	readonly #observer: StudyAgentTraceObserver | undefined
 
 	/** Owns immutable resolved launch settings.
 	 * @param options - Built entry, admitted identities and exclusive scratch parent.
 	 */
 	constructor(options: StudyProcessDriverOptions) {
-		const { prepare, ...configuration } = options
+		const { prepare, observer, ...configuration } = options
 		if (prepare !== undefined && !isFunction(prepare))
 			throw new StudyError('CONFIG', 'Trial preparation must be callable')
+		if (observer !== undefined && !isFunction(observer))
+			throw new StudyError('CONFIG', 'Driver observer must be callable')
 		if (options.replay !== undefined && options.keyed !== undefined)
 			throw new StudyError('CONFIG', 'A prefix replay and a keyed replay are mutually exclusive')
 		if (
@@ -45,6 +49,7 @@ export class StudyProcessDriver implements StudyDriverInterface {
 			throw new StudyError('CONFIG', 'Offline replay cannot prepare external resources')
 		this.#options = structuredClone(configuration)
 		this.#prepare = prepare
+		this.#observer = observer
 	}
 
 	/** Opens isolated child state and waits for its verified readiness.
@@ -85,6 +90,7 @@ export class StudyProcessDriver implements StudyDriverInterface {
 			...this.#options,
 			trial: owned,
 			signal,
+			...(this.#observer === undefined ? {} : { observer: this.#observer }),
 			...(prepared === undefined ? {} : { exchanges: { [owned.id]: prepared } }),
 			...(seed === undefined ? {} : { seed: structuredClone(seed) }),
 		})

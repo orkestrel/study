@@ -269,7 +269,7 @@ try { parseStudyArguments([]) } catch (error) {
 			expect(anywhere.status).toBe(0)
 			expect(anywhere.stdout).toBe(help.stdout)
 			expect(scratch.names('empty')).toEqual([])
-			for (const route of ['study-command', 'study-worker', 'study-adapter']) {
+			for (const route of ['command', 'worker', 'task']) {
 				const denied = spawnSync(process.execPath, [entry, route, 'execute', 'assessment'], {
 					cwd: scratch.path,
 					encoding: 'utf8',
@@ -733,7 +733,9 @@ try { parseStudyArguments([]) } catch (error) {
 			)
 			const help = await install.execute(['--help'])
 			expect(help.code).toBe(0)
-			expect(help.stdout).toContain('study progress <result> [--from <goal>]\n')
+			expect(help.stdout).toContain(
+				'study progress <result> [--from <goal>] [--follow] [--format <json|ndjson|text>]\n',
+			)
 		})
 	})
 

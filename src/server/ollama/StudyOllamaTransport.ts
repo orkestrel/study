@@ -7,7 +7,7 @@ import type {
 } from '@src/core'
 import type { BudgetError } from '@orkestrel/budget'
 import type { JSONValue } from '@orkestrel/contract'
-import type { OllamaTiming } from '@orkestrel/ollama'
+import type { OllamaMetrics } from '@orkestrel/ollama'
 import type { ReadableStreamReadResult } from 'node:stream/web'
 import type {
 	StudyOllamaActivity,
@@ -747,7 +747,7 @@ export class StudyOllamaTransport implements StudyLatchInterface {
 	}
 
 	// Reads the daemon telemetry of a terminal row when observation is on.
-	#time(row: unknown): OllamaTiming | undefined {
+	#time(row: unknown): OllamaMetrics | undefined {
 		return this.#options.observe && isRecord(row)
 			? readStudyOllamaTelemetry(this.#options.extract, row)
 			: undefined

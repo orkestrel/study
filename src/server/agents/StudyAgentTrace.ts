@@ -5,6 +5,7 @@ import type {
 	StudyAgentRole,
 	StudyAgentStage,
 	StudyAgentStamp,
+	StudyAgentTraceMilestone,
 	StudyAgentTraceOptions,
 } from './types.js'
 import { buildStudyAgentParts, StudyError } from '@src/core'
@@ -62,7 +63,10 @@ export class StudyAgentTrace {
 	 * @param value - The JSON evidence value.
 	 */
 	append(event: string, value: JSONValue): void {
-		this.#goal?.append(event, value)
+		const goal = this.#goal
+		if (goal === undefined) return
+		goal.append(event, value)
+		this.#notify({ event: 'append', goal: goal.goal, name: event })
 	}
 
 	/** Appends the retained rows in order, including rows added during the flush, and ends the goal even when custody refuses a row.
@@ -97,6 +101,13 @@ export class StudyAgentTrace {
 			projected: measurement.projected ?? null,
 			revision: dispatch.revision ?? null,
 			dispatch: dispatch.id,
+		})
+		this.#notify({
+			event: 'record',
+			goal: goal.goal,
+			dispatch: dispatch.id,
+			estimate: measurement.estimate,
+			projected: measurement.projected,
 		})
 	}
 
@@ -171,5 +182,13 @@ export class StudyAgentTrace {
 		const dispatch = Object.freeze({ id, revision: stamp?.revision ?? undefined })
 		this.#slots = new Map([...this.#slots, [role, dispatch]])
 		return dispatch
+	}
+
+	#notify(milestone: StudyAgentTraceMilestone): void {
+		try {
+			this.#options.observer?.(milestone)
+		} catch {
+			/* Trace observer faults never alter custody retention. */
+		}
 	}
 }

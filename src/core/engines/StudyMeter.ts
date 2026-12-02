@@ -1,5 +1,5 @@
 import type { StudyCharge, StudyFailure, StudyTicketInterface, StudyUsage } from '../types.js'
-import type { StudyMeterInterface, StudyMeterOptions } from './types.js'
+import type { StudyMeterEvent, StudyMeterInterface, StudyMeterOptions } from './types.js'
 import { StudyError } from '../errors.js'
 import { isStudyLimit, isStudyRole } from '../validators.js'
 import { failureToStudyError } from './helpers.js'
@@ -90,14 +90,16 @@ export class StudyMeter implements StudyMeterInterface {
 		const id = Symbol('request')
 		for (const scope of this.#options.scopes) scope.reserve(id, charge)
 		this.#tickets.add(id)
+		this.#notify({ event: 'admit', charge: { ...charge } })
 		return new StudyRequest({
 			charge,
 			duration: this.#options.request.duration,
 			control: this.#options.control,
-			settle: (usage) => {
+			settle: (usage, failure) => {
 				for (const scope of this.#options.scopes) scope.settle(id, usage)
 				this.#tickets.delete(id)
 				this.#usage = [...this.#usage, usage]
+				this.#notify({ event: 'settle', usage, failure })
 			},
 		})
 	}
@@ -113,5 +115,13 @@ export class StudyMeter implements StudyMeterInterface {
 				role: undefined,
 				stop: undefined,
 			})
+	}
+
+	#notify(event: StudyMeterEvent): void {
+		try {
+			this.#options.observer?.(event)
+		} catch {
+			/* Meter observer faults never alter request admission or settlement. */
+		}
 	}
 }

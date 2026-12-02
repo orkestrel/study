@@ -1,7 +1,7 @@
 import type { StudyContext, StudyRole, StudyTicketInterface, StudyAgentDispatch } from '@src/core'
 import type { JSONValue } from '@orkestrel/contract'
 import type { TimeoutInterface } from '@orkestrel/timeout'
-import type { OllamaOptions, OllamaTiming, extractTiming } from '@orkestrel/ollama'
+import type { OllamaMetrics, OllamaOptions, extractMetrics } from '@orkestrel/ollama'
 import type {
 	StudyExchangeHistory,
 	StudyExchangeIdentity,
@@ -77,11 +77,11 @@ export type StudyOllamaFetchFunction = (
 ) => Promise<Response>
 
 /**
- * Reads the Ollama timing of a terminal row, which the selected Ollama runtime's `extractTiming` export does.
+ * Reads the Ollama metrics of a terminal row, which the selected Ollama runtime's `extractMetrics` export does.
  * @param record - The terminal row
- * @returns The timing the row reports, or undefined when it reports none
+ * @returns The metrics the row reports, or undefined when it reports none
  */
-export type StudyOllamaExtractFunction = typeof extractTiming
+export type StudyOllamaExtractFunction = typeof extractMetrics
 
 /** Bounds metadata calls, encoded bytes, and elapsed milliseconds outside model quotas.
  * @remarks
@@ -285,7 +285,7 @@ export interface StudyOllamaAdmission {
  * wire policy of every model role the consumer dispatches; an undeclared role is refused.
  * `signal` cancels all work. `observe`: if `true`, existing evidence rows gain passive timing and
  * correlation fields; if `false`, passive fields are absent. Recording always retains exchange
- * ordinals and raw bytes independently of observation. `extract` reads the daemon telemetry, the Ollama timing of a terminal row; the selected Ollama runtime supplies the extractor and the transport imports none.
+ * ordinals and raw bytes independently of observation. `extract` reads the daemon telemetry, the Ollama metrics of a terminal row; the selected Ollama runtime supplies the extractor and the transport imports none.
  * `fetch` optionally sends the validated request under its role. Default: native fetch. Study keeps
  * response validation and accounting; the collaborator returns a native response and settles no ticket.
  * `replay` sends through a replay instead, which also tells the transport which replies a recording
@@ -402,8 +402,8 @@ export interface StudyOllamaWire extends StudyOllamaExchangeOptions {
 	/** Holds the decoded response text not yet consumed as complete rows. */
 	readonly text: string
 	readonly terminal: StudyOllamaTerminal | undefined
-	/** Holds the daemon telemetry, the Ollama timing of the terminal row, after observation. */
-	readonly telemetry: OllamaTiming | undefined
+	/** Holds the daemon telemetry, the Ollama metrics of the terminal row, after observation. */
+	readonly telemetry: OllamaMetrics | undefined
 	/** Reports whether the request was accounted, finished or failed. */
 	readonly settled: boolean
 }

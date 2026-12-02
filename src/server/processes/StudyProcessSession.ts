@@ -24,6 +24,7 @@ import {
 } from './helpers.js'
 import { StudyChannel } from './StudyChannel.js'
 import { StudyProcessGoal } from './StudyProcessGoal.js'
+import { isStudyTraceMilestone } from '../agents/validators.js'
 import {
 	isStudyCharge,
 	isStudyEvidence,
@@ -60,8 +61,12 @@ export class StudyProcessSession implements StudySessionInterface {
 	 * @param options - Public trial and process configuration; the configuration is snapshotted while the borrowed signal keeps its identity.
 	 */
 	constructor(options: StudyProcessSessionOptions) {
-		const { signal, ...configuration } = options
-		this.#options = { ...structuredClone(configuration), signal }
+		const { signal, observer, ...configuration } = options
+		this.#options = {
+			...structuredClone(configuration),
+			signal,
+			...(observer === undefined ? {} : { observer }),
+		}
 		this.#control = new StudyControl(signal)
 	}
 
@@ -129,6 +134,7 @@ export class StudyProcessSession implements StudySessionInterface {
 			abort: () => {
 				throw new StudyError('FAULT', 'Worker cannot cancel parent authority')
 			},
+			progress: (value) => this.#progress(value),
 		})
 		this.#channel.signal.addEventListener(
 			'abort',
@@ -270,6 +276,15 @@ export class StudyProcessSession implements StudySessionInterface {
 		if (this.#logs > STUDY_LOG_BYTES) {
 			this.#control.fail(createStudyProcessFailure('Worker output limit exceeded'))
 			void this.close().catch(() => undefined)
+		}
+	}
+
+	#progress(value: JSONValue): void {
+		if (!isStudyTraceMilestone(value)) return
+		try {
+			this.#options.observer?.(value)
+		} catch {
+			/* Process progress observer faults never alter trial custody. */
 		}
 	}
 

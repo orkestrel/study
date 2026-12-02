@@ -50,7 +50,11 @@ export class StudyLauncher {
 		try {
 			if (request.command !== 'execute') {
 				if (this.#interruption.signal.aborted) return 130
-				return (await this.#launch(entry, arguments_, STUDY_LAUNCH_DURATION, true)).code
+				const duration =
+					request.command === 'progress' && request.follow
+						? STUDY_COMMAND_DURATION
+						: STUDY_LAUNCH_DURATION
+				return (await this.#launch(entry, arguments_, duration, true)).code
 			}
 			const selectors = buildStudySelectors(request)
 			const check = [
@@ -83,6 +87,7 @@ export class StudyLauncher {
 				'--profile',
 				request.profile,
 				...(request.out === undefined ? [] : ['--out', request.out]),
+				...(request.trace === undefined ? [] : ['--trace', request.trace]),
 				...(request.extend === undefined ? [] : ['--extend', request.extend]),
 				...(request.closure === undefined ? [] : ['--closure', request.closure]),
 				...(request.replay === undefined

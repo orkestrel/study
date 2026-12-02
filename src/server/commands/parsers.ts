@@ -1,4 +1,4 @@
-import type { StudyCommandRequest } from './types.js'
+import type { StudyCommandRequest, StudyProgressFormat } from './types.js'
 import { StudyError, isStudyDigest, isStudyName } from '@src/core'
 import { isNumber, isRecord, parseJSON } from '@orkestrel/contract'
 import { isAbsolute, resolve } from 'node:path'
@@ -59,6 +59,7 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 						'--out',
 						'--expected',
 						'--closure',
+						'--trace',
 						'--replay',
 						'--prefix',
 						'--roles',
@@ -75,57 +76,28 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 						: command === 'label'
 							? ['--assessment', '--labels']
 							: command === 'progress'
-								? ['--from']
+								? ['--from', '--follow', '--format']
 								: command === 'history'
 									? []
 									: ['--assessment']
-	const tokens: ReadonlyArray<string | undefined> = arguments_.slice(2)
-	// Positions, not present elements: a sparse token array keeps each hole as an absent flag or value.
-	const pairs = [...tokens.entries()].flatMap(([index, flag]) =>
-		index % 2 === 0 ? [{ flag, value: tokens[index + 1] }] : [],
-	)
-	// Reversed so the earliest index of each flag is the one the lookup retains.
-	const firsts = new Map(pairs.map(({ flag }, index) => [flag, index] as const).reverse())
-	for (const [index, { flag, value }] of pairs.entries()) {
-		if (flag === undefined || !allowed.includes(flag))
-			throw new StudyError(
-				'CONFIG',
-				JSON.stringify(flag ?? '<end>') +
-					' is not a ' +
-					command +
-					' flag; ' +
-					(allowed.length === 0 ? command + ' takes no flags' : 'accepts ' + allowed.join(', ')) +
-					'. ' +
-					usage,
-			)
-		if (firsts.get(flag) !== index) throw new StudyError('CONFIG', flag + ' is duplicate. ' + usage)
-		if (value === undefined || value === '' || value.startsWith('-'))
-			throw new StudyError(
-				'CONFIG',
-				flag + ' requires a value before ' + JSON.stringify(value ?? '<end>') + '. ' + usage,
-			)
-	}
+	const tokens = arguments_.slice(2)
+	const rawFlags = parseStudyFlags(tokens, 0, command ?? '', allowed, usage, new Map())
 	const flags = new Map(
-		pairs.flatMap(({ flag, value }) =>
-			flag === undefined || value === undefined
-				? []
-				: [
-						[
-							flag,
-							[
-								'--to',
-								'--out',
-								'--closure',
-								'--extend',
-								'--replay',
-								'--rubric',
-								'--labels',
-							].includes(flag)
-								? normalizeStudyPath(value)
-								: value,
-						] as const,
-					],
-		),
+		[...rawFlags.entries()].map(([flag, value]) => [
+			flag,
+			[
+				'--to',
+				'--out',
+				'--closure',
+				'--trace',
+				'--extend',
+				'--replay',
+				'--rubric',
+				'--labels',
+			].includes(flag)
+				? normalizeStudyPath(value)
+				: value,
+		]),
 	)
 	if (command === 'check' || command === 'execute' || command === 'freeze') {
 		if (!isStudyCustodyName(target))
@@ -135,6 +107,7 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 			)
 		const profile = flags.get('--profile') ?? 'local'
 		const out = flags.get('--out')
+		const trace = flags.get('--trace')
 		const expected = flags.get('--expected')
 		if (!isStudyCustodyName(profile))
 			throw new StudyError(
@@ -156,6 +129,19 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 					'CONFIG',
 					'--out ' +
 						JSON.stringify(out) +
+						' must be a portable contained path and cannot escape the consumer root. ' +
+						usage,
+				)
+			}
+		}
+		if (trace !== undefined && !isAbsolute(trace)) {
+			try {
+				resolveStudyPath(resolve('.'), trace)
+			} catch {
+				throw new StudyError(
+					'CONFIG',
+					'--trace ' +
+						JSON.stringify(trace) +
 						' must be a portable contained path and cannot escape the consumer root. ' +
 						usage,
 				)
@@ -271,6 +257,7 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 			out,
 			expected,
 			...(closure === undefined ? {} : { closure }),
+			...(trace === undefined ? {} : { trace }),
 			...(extend === undefined ? {} : { extend }),
 			...(selected === undefined ? {} : { trial: selected }),
 			...(isStudyName(first) && isStudyName(last) ? { goals: { first, last } } : {}),
@@ -292,7 +279,24 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 		}
 	}
 	const location = normalizeStudyPath(target)
-	if (command === 'progress') return { command, target: location, from: flags.get('--from') }
+	if (command === 'progress') {
+		const follow = flags.get('--follow') === 'true'
+		const rawFormat = flags.get('--format')
+		if (
+			rawFormat !== undefined &&
+			rawFormat !== 'json' &&
+			rawFormat !== 'ndjson' &&
+			rawFormat !== 'text'
+		)
+			throw new StudyError(
+				'CONFIG',
+				'--format ' + JSON.stringify(rawFormat) + ' must be json, ndjson, or text. ' + usage,
+			)
+		const format: StudyProgressFormat = rawFormat ?? (follow ? 'ndjson' : 'json')
+		if (follow && format === 'json')
+			throw new StudyError('CONFIG', '--follow requires --format ndjson or text. ' + usage)
+		return { command, target: location, from: flags.get('--from'), follow, format }
+	}
 	if (command === 'history') return { command, target: location }
 	if (command === 'grade') {
 		const rubric = flags.get('--rubric')
@@ -314,4 +318,66 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 		return { command, target: location, assessment, labels }
 	}
 	return { command: 'report', target: location, assessment }
+}
+
+/**
+ * Parses CLI flag tokens sequentially while honoring value-less switches such as `--follow`.
+ * @param tokens - Remaining CLI tokens after command and target
+ * @param index - Current token index
+ * @param command - Active command name for error messages
+ * @param allowed - Allowed flag names for the active command
+ * @param usage - Usage line appended to diagnostics
+ * @param seen - Accumulated parsed flag values
+ * @returns Map of parsed flag names to their raw string values
+ * @throws StudyError - Thrown with code `CONFIG` on unknown, duplicate, or missing-value flags
+ * @example Parse progress flags
+ * ```ts
+ * parseStudyFlags(['--follow', '--format', 'text'], 0, 'progress', ['--follow', '--format'], 'usage', new Map())
+ * ```
+ */
+export function parseStudyFlags(
+	tokens: readonly string[],
+	index: number,
+	command: string,
+	allowed: readonly string[],
+	usage: string,
+	seen: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+	if (index >= tokens.length) return seen
+	const flag = tokens[index]
+	if (flag === undefined || !allowed.includes(flag))
+		throw new StudyError(
+			'CONFIG',
+			JSON.stringify(flag ?? '<end>') +
+				' is not a ' +
+				command +
+				' flag; ' +
+				(allowed.length === 0 ? command + ' takes no flags' : 'accepts ' + allowed.join(', ')) +
+				'. ' +
+				usage,
+		)
+	if (seen.has(flag)) throw new StudyError('CONFIG', flag + ' is duplicate. ' + usage)
+	if (flag === '--follow')
+		return parseStudyFlags(
+			tokens,
+			index + 1,
+			command,
+			allowed,
+			usage,
+			new Map([...seen, [flag, 'true']]),
+		)
+	const value = tokens[index + 1]
+	if (value === undefined || value === '' || value.startsWith('-'))
+		throw new StudyError(
+			'CONFIG',
+			flag + ' requires a value before ' + JSON.stringify(value ?? '<end>') + '. ' + usage,
+		)
+	return parseStudyFlags(
+		tokens,
+		index + 2,
+		command,
+		allowed,
+		usage,
+		new Map([...seen, [flag, value]]),
+	)
 }

@@ -1,12 +1,16 @@
 import type { ProviderRequest } from '@orkestrel/agent'
 import type { StudyEvidence } from '../../../../src/core/types.js'
+import type { StudyAgentTraceMilestone } from '../../../../src/server/agents/types.js'
 import { describe, expect, it } from 'vitest'
 import { createRecorder } from '@orkestrel/test'
 import { StudyError } from '../../../../src/core/errors.js'
+import { StudyAgentTrace } from '../../../../src/server/agents/StudyAgentTrace.js'
 import { buildStudyAgentRevision } from '../../../../src/server/agents/helpers.js'
 import {
 	STUDY_AGENT_MESSAGES,
 	STUDY_AGENT_TOOLS,
+	buildStudyAgentOrigins,
+	createAgentRuntime,
 	createStudyAgentTrace,
 	createStudySinkFixture,
 	requireStudyRecord,
@@ -292,5 +296,32 @@ describe('StudyAgentTrace', () => {
 		await trace.flush(sink.sink)
 		expect(sink.rows.map((row) => requireStudyRecord(row.value).dispatch)).toEqual([2, 2])
 		expect(trace.canonical('agent')?.id).toBe(2)
+	})
+
+	it('notifies observer immediately on record and append without payload text or altering flush timing', async () => {
+		const observed = createRecorder<readonly [StudyAgentTraceMilestone]>()
+		const sink = createStudySinkFixture()
+		const trace = new StudyAgentTrace({
+			runtime: createAgentRuntime(),
+			observe: true,
+			origins: buildStudyAgentOrigins,
+			observer: (milestone) => {
+				observed.handler(milestone)
+				throw new Error('observer fault')
+			},
+		})
+		trace.append('ignored', { secret: 'SECRET_PROMPT' })
+		expect(observed.calls).toEqual([])
+		trace.start('write')
+		trace.record(measurement, first)
+		trace.append('note', { secret: 'SECRET_ANSWER' })
+		expect(sink.rows).toEqual([])
+		expect(observed.calls.map(([milestone]) => milestone)).toEqual([
+			{ event: 'record', goal: 'write', dispatch: 1, estimate: 40, projected: 141 },
+			{ event: 'append', goal: 'write', name: 'note' },
+		])
+		expect(JSON.stringify(observed.calls)).not.toContain('SECRET_ANSWER')
+		await trace.flush(sink.sink)
+		expect(sink.rows.map((row) => row.event)).toEqual(['context', 'estimate', 'note'])
 	})
 })

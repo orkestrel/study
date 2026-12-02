@@ -17,6 +17,7 @@ import type { StudyValidation, StudyProgressTarget } from '../adapters/types.js'
 import type { StudyClosure } from '../commands/types.js'
 import type { StudyExchangeDestination, StudySealedCustody } from '../stores/types.js'
 import type { StudyOllamaKeyedSelection, StudyOllamaReplaySelection } from '../ollama/types.js'
+import type { StudyAgentTraceObserver } from '../agents/types.js'
 
 /** Holds a bounded adapter-only native operation. */
 export interface StudyTaskOptions {
@@ -118,18 +119,20 @@ export type StudyTrialPreparationFunction = (
 /** Supplies parent-only trial preparation separately from serializable worker options. */
 export interface StudyProcessDriverOptions extends StudyProcessOptions {
 	readonly prepare?: StudyTrialPreparationFunction
+	/** Receives lightweight trace milestones forwarded from each worker over IPC. */
+	readonly observer?: StudyAgentTraceObserver
 }
 
 /** Names the bounded transport's domain operations. */
 export type StudyOperation = 'open' | 'goal' | 'close' | 'admit' | 'finish' | 'fail' | 'evidence'
 
-/** Names a frame's operation: a domain request, or the reply, error, or cancellation that answers one. */
-export type StudyFrameOperation = StudyOperation | 'reply' | 'error' | 'abort'
+/** Names a frame's operation: a domain request, or the reply, error, cancellation, or progress notification. */
+export type StudyFrameOperation = StudyOperation | 'reply' | 'error' | 'abort' | 'progress'
 
 /** Names the two operations that settle an admitted ticket. */
 export type StudySettleOperation = Extract<StudyOperation, 'finish' | 'fail'>
 
-/** Holds a correlated JSON request, reply or cancellation notification. */
+/** Holds a correlated JSON request, reply, cancellation, or progress notification. */
 export interface StudyFrame {
 	readonly id: number
 	readonly operation: StudyFrameOperation
@@ -138,6 +141,9 @@ export interface StudyFrame {
 
 /** Receives the value of a cancellation frame the peer sent. */
 export type StudyAbortHandler = (value: JSONValue) => void
+
+/** Receives the value of a lightweight progress notification the peer sent. */
+export type StudyProgressHandler = (value: JSONValue) => void
 
 /** Receives the value a peer's reply carries to an outstanding request. */
 export type StudyReplyHandler = (value: JSONValue) => void
@@ -162,6 +168,7 @@ export interface StudyChannelOptions {
 	readonly endpoint: ChildProcess | NodeJS.Process
 	readonly handle: StudyMessageHandler
 	readonly abort: StudyAbortHandler
+	readonly progress?: StudyProgressHandler
 }
 
 /** Holds an outstanding bounded IPC response. */
@@ -176,6 +183,8 @@ export interface StudyProcessSessionOptions extends StudyProcessOptions {
 	readonly signal: AbortSignal
 	/** Carries the checkpoint row value the worker hands its driver at opening; absent opens fresh state. */
 	readonly seed?: JSONValue
+	/** Receives lightweight trace milestones forwarded from this trial's worker over IPC. */
+	readonly observer?: StudyAgentTraceObserver
 }
 
 /** Holds an authoritative parent ticket and its transport listener lifetime. */

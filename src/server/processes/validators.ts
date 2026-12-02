@@ -116,6 +116,7 @@ export function isStudyFrame(value: unknown): value is StudyFrame {
 				'reply',
 				'error',
 				'abort',
+				'progress',
 			].includes(value.operation) &&
 			isJSONValue(value.value),
 	)

@@ -8,20 +8,25 @@ import {
 } from '../../../setupServer.js'
 import { createScratch, isRunning, readInventory } from '@orkestrel/test/server'
 import { isArray, isRecord, parseJSON } from '@orkestrel/contract'
-import { createRecorder, requireValue } from '@orkestrel/test'
+import { createRecorder, requireValue, waitForCondition } from '@orkestrel/test'
 import { createHash } from 'node:crypto'
 import { appendFileSync, cpSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { appendFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readStudyClosure } from '../../../../src/server/commands/helpers.js'
+import { StudyCLI } from '../../../../src/server/launchers/StudyCLI.js'
+import { StudyInstall } from '../../../../src/server/launchers/StudyInstall.js'
 import { StudyCommand } from '../../../../src/server/commands/StudyCommand.js'
 import { parseStudyArguments } from '../../../../src/server/commands/parsers.js'
 import { parseStudyProfile } from '../../../../src/core/parsers.js'
 import { encodeStudyJSON, hashStudyBytes } from '../../../../src/server/helpers.js'
 import { StudyAssessmentStore } from '../../../../src/server/stores/StudyAssessmentStore.js'
+import { StudyResultStore } from '../../../../src/server/stores/StudyResultStore.js'
 import { createOllamaFixture } from '@orkestrel/ollama/server'
 import {
 	buildCompactCustodyManifest,
+	buildCustodyAttempt,
 	buildStudyRubric,
 	createOllamaReply,
 	OllamaReplyQueue,
@@ -38,7 +43,9 @@ import {
 import {
 	buildStudyCLI,
 	buildStudyLibrary,
+	collectStudyRoots,
 	createStudyConsumer,
+	resolveStudyEntry,
 	mutateStudyExchangeRows,
 	writeStudyRecordingConsumer,
 	createStudyReplayFixture,
@@ -2386,4 +2393,273 @@ describe('history', () => {
 			scratch.destroy()
 		}
 	})
+})
+
+describe('pillar D observability and live progress', () => {
+	it('refuses --trace inside the result directory with CONFIG before creating custody and writes external trace outside', async () => {
+		const scratch = createStudyConsumer()
+		const signal = new AbortController().signal
+		const stdoutLines: string[] = []
+		const stderrLines: string[] = []
+		try {
+			const entry = await buildStudyCLI(scratch)
+			const command = new StudyCommand({
+				root: scratch.path,
+				entry,
+				stdout: { write: (text) => (stdoutLines.push(text), true) },
+				stderr: { write: (text) => (stderrLines.push(text), true) },
+			})
+			await expect(
+				command.execute(
+					[
+						'execute',
+						'assessment',
+						'--out',
+						'tmp/studies/inside',
+						'--trace',
+						'tmp/studies/inside/trace.ndjson',
+					],
+					signal,
+				),
+			).rejects.toMatchObject({ code: 'CONFIG' })
+			expect(scratch.has('tmp/studies/inside')).toBe(false)
+
+			const cli = new StudyCLI({ root: scratch.path, entry })
+			expect(
+				await cli.execute([
+					'execute',
+					'assessment',
+					'--out',
+					'tmp/studies/Inside',
+					'--trace',
+					'tmp/studies/Inside/trace.ndjson',
+				]),
+			).toBe(64)
+			expect(scratch.has('tmp/studies/Inside')).toBe(false)
+
+			const traceFile = join(scratch.path, 'external.ndjson')
+			const outDir = join(scratch.path, 'sealed-run')
+			const executed = await command.execute(
+				['execute', 'assessment', '--out', outDir, '--trace', traceFile],
+				signal,
+			)
+			expect(executed).toMatchObject({ status: 'completed', path: outDir })
+			const view = await readStudyResult(outDir)
+			expect(view.status).toBe('sealed')
+			expect(stdoutLines).toEqual([])
+			expect(stderrLines.join('')).toContain('[study] start assessment')
+			expect(stderrLines.join('')).toContain('[study] done completed=')
+			const traceRows = requireValue(scratch.read('external.ndjson'))
+				.trim()
+				.split('\n')
+				.map((line) => JSON.parse(line))
+			expect(traceRows.some((row) => isRecord(row) && row.event === 'start')).toBe(true)
+			expect(traceRows.some((row) => isRecord(row) && row.event === 'done')).toBe(true)
+			expect(JSON.stringify(traceRows)).not.toContain('remember')
+		} finally {
+			scratch.destroy()
+		}
+	}, 120000)
+
+	it('refuses Windows case-differing --trace paths inside --out through StudyCLI with exit 64 before creating custody or trace files', async ({
+		skip,
+	}) => {
+		skip(process.platform !== 'win32', 'Case-insensitive path containment applies on Windows hosts')
+		const scratch = createStudyConsumer()
+		try {
+			const entry = await buildStudyCLI(scratch)
+			const cli = new StudyCLI({ root: scratch.path, entry })
+			expect(
+				await cli.execute([
+					'execute',
+					'assessment',
+					'--out',
+					'tmp/studies/Run1',
+					'--trace',
+					'tmp/studies/run1',
+				]),
+			).toBe(64)
+			expect(scratch.has('tmp/studies/Run1')).toBe(false)
+			expect(scratch.has('tmp/studies/run1')).toBe(false)
+			expect(
+				await cli.execute([
+					'execute',
+					'assessment',
+					'--out',
+					'tmp/studies/Run2',
+					'--trace',
+					'tmp/studies/run2/trace.ndjson',
+				]),
+			).toBe(64)
+			expect(scratch.has('tmp/studies/Run2')).toBe(false)
+			expect(scratch.has('tmp/studies/run2')).toBe(false)
+		} finally {
+			scratch.destroy()
+		}
+	}, 60000)
+
+	it('routes live StudyAgentTrace milestones over StudyWorker IPC to parent stderr while keeping stdout pure JSON and worker stderr clean', async () => {
+		const scratch = createStudyConsumer()
+		try {
+			const entry = await buildStudyCLI(scratch)
+			const profile = parseJSON(scratch.read('studies/files/profiles/local.json') ?? '')
+			if (!isRecord(profile)) throw new Error('Expected local profile')
+			scratch.write(
+				'studies/files/profiles/local.json',
+				JSON.stringify({
+					...profile,
+					agent: resolveStudyEntry('@orkestrel/agent'),
+					subject: join(scratch.path, 'runtime', 'dist', 'src', 'server', 'index.js'),
+					roots: [
+						join(scratch.path, 'runtime'),
+						...collectStudyRoots([
+							'@orkestrel/agent',
+							'@orkestrel/budget',
+							'@orkestrel/console',
+							'@orkestrel/contract',
+							'@orkestrel/emitter',
+							'@orkestrel/ndjson',
+							'@orkestrel/ollama',
+							'@orkestrel/process',
+							'@orkestrel/abort',
+							'@orkestrel/timeout',
+							'@orkestrel/tool',
+						]),
+					],
+				}),
+			)
+			scratch.write(
+				'studies/files/index.ts',
+				`export function createStudyAdapter() {
+	return {
+		validate() {},
+		driver({ agent, subject, observer }) {
+			return {
+				async open() {
+					const trace = new subject.StudyAgentTrace({
+						runtime: agent,
+						observe: true,
+						origins: (messages) => messages.map((message) => message.id),
+						observer,
+					})
+					return {
+						async execute(goal, context) {
+							trace.start(goal.id)
+							const ticket = await context.meter.admit({ role: 'agent', tokens: 64, bytes: 256 })
+							trace.record(
+								{ estimate: 12, projected: 24 },
+								{ messages: [{ id: 'm1', role: 'user', content: 'SECRET_PROMPT_TEXT:' + goal.input }] },
+							)
+							trace.append('saved', { secret: 'SECRET_PROMPT_TEXT', goal: goal.id })
+							ticket.finish({ role: 'agent', calls: 1, tokens: 12, bytes: 64, duration: 1 })
+							await trace.flush(context.evidence)
+							return { value: 'saved:' + goal.input, partial: false }
+						},
+						async close() {},
+					}
+				},
+			}
+		},
+		grade() {
+			return []
+		},
+	}
+}
+`,
+			)
+			const run = await new StudyInstall({ root: scratch.path, entry }).execute([
+				'execute',
+				'assessment',
+				'--out',
+				'tmp/studies/traced',
+				'--trace',
+				'ipc-trace.ndjson',
+			])
+			expect(run.code).toBe(0)
+			const parsedStdout = JSON.parse(run.stdout)
+			expect(run.stdout).toBe(`${JSON.stringify(parsedStdout)}\n`)
+			expect(parsedStdout).toMatchObject({ status: 'completed' })
+			expect(run.stderr).toContain('[study] r1-s1-a1 write dispatch=1 estimate=12 cost=24')
+			expect(run.stderr).toContain('[study] r1-s1-a1 write trace=saved')
+			expect(run.stderr).not.toContain('SECRET_PROMPT_TEXT')
+			expect(run.stdout).not.toContain('SECRET_PROMPT_TEXT')
+			const traceContent = requireValue(scratch.read('ipc-trace.ndjson'))
+			expect(traceContent).not.toContain('SECRET_PROMPT_TEXT')
+			const traceRows = traceContent
+				.trim()
+				.split('\n')
+				.map((line) => JSON.parse(line))
+			expect(
+				traceRows.some(
+					(row) => isRecord(row) && row.event === 'record' && row.trial === 'r1-s1-a1',
+				),
+			).toBe(true)
+			expect(
+				traceRows.some(
+					(row) =>
+						isRecord(row) &&
+						row.event === 'append' &&
+						row.trial === 'r1-s1-a1' &&
+						row.name === 'saved',
+				),
+			).toBe(true)
+			expect(run.stderr.match(/\[study\] r1-s1-a1 write trace=saved/g)?.length).toBe(1)
+		} finally {
+			scratch.destroy()
+		}
+	}, 120000)
+
+	it('follows a live result across partial lines and exits 0 when seal.json arrives', async () => {
+		const scratch = createScratch()
+		try {
+			const manifest = buildCompactCustodyManifest()
+			const directory = join(scratch.path, 'live')
+			const store = new StudyResultStore({ directory, manifest })
+			await store.create()
+			const trial = requireValue(manifest.schedule[0])
+			const second = requireValue(manifest.schedule[1])
+			const sink = await store.start(trial)
+			await sink.append({ event: 'note', goal: 'write', value: 'first' })
+			const evidencePath = join(directory, 'execution', 'trials', trial.id, 'evidence.jsonl')
+
+			const streamed: string[] = []
+			const command = new StudyCommand({
+				root: scratch.path,
+				entry: join(scratch.path, 'absent.js'),
+				stdout: { write: (text) => (streamed.push(text), true) },
+			})
+			const follow = command.execute(
+				['progress', directory, '--follow', '--format', 'ndjson'],
+				new AbortController().signal,
+			)
+			await waitForCondition(
+				'initial evidence advance emitted',
+				() => streamed.some((line) => line.includes('"event":"evidence"')),
+				{ budget: 3000 },
+			)
+			await appendFile(evidencePath, '{"event":"half","goal":"read",')
+			await appendFile(evidencePath, '"value":"second"}\n')
+			await store.finish(buildCustodyAttempt(manifest, trial))
+			const secondSink = await store.start(second)
+			await secondSink.append({ event: 'done', goal: 'read', value: 'third' })
+			await store.finish(buildCustodyAttempt(manifest, second))
+			await store.seal()
+
+			await expect(follow).resolves.toBeUndefined()
+			const parsed = streamed
+				.join('')
+				.trim()
+				.split('\n')
+				.map((line) => JSON.parse(line))
+			expect(
+				parsed.some((row) => isRecord(row) && row.event === 'evidence' && row.name === 'half'),
+			).toBe(true)
+			expect(
+				parsed.some((row) => isRecord(row) && row.event === 'trial' && row.ended === true),
+			).toBe(true)
+			expect(parsed.at(-1)).toEqual({ event: 'seal', id: manifest.id, sealed: true })
+		} finally {
+			scratch.destroy()
+		}
+	}, 20000)
 })

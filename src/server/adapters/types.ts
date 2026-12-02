@@ -16,6 +16,7 @@ import type {
 import type { JSONValue } from '@orkestrel/contract'
 import type { StudyExchangeSinkInterface } from '../stores/types.js'
 import type { StudyOllamaReplayInterface } from '../ollama/types.js'
+import type { StudyAgentTraceObserver } from '../agents/types.js'
 
 /** Holds declarations for domain validation before agent, subject or provider execution. */
 export interface StudyValidation {
@@ -40,6 +41,8 @@ export interface StudyDriverOptions extends StudyArtifactModule {
 	readonly exchanges?: StudyExchangeSinkInterface
 	/** Supplies verified replay whose fetch is passed to the transport inside this worker. */
 	readonly replay?: StudyOllamaReplayInterface
+	/** Receives lightweight trace milestones without writing to worker stderr or altering custody. */
+	readonly observer?: StudyAgentTraceObserver
 }
 
 /** Holds retained observations and independent criteria for a grading operation. */

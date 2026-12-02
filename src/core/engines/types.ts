@@ -28,6 +28,10 @@ export interface StudyControlInterface {
 
 /** Holds cumulative admission ceilings for one timed execution scope. */
 export interface StudyScopeInterface {
+	/** Names the scope's diagnostic label. */
+	readonly label: string
+	/** Reports the remaining unreserved calls, tokens, bytes, and milliseconds. */
+	readonly remaining: StudyLimit
 	/** Checks cumulative consumption and every pending ceiling before admission.
 	 * @param charge - The prospective request's ceilings, when supplied.
 	 * @returns Nothing when admission remains possible.
@@ -81,15 +85,31 @@ export interface StudyDeadlineOptions {
 	readonly label: string
 }
 
+/** Reports one request admission or settlement on a meter. */
+export type StudyMeterEvent =
+	| {
+			readonly event: 'admit'
+			readonly charge: StudyCharge
+	  }
+	| {
+			readonly event: 'settle'
+			readonly usage: StudyUsage
+			readonly failure: StudyFailure | undefined
+	  }
+
+/** Receives meter admission and settlement milestones. */
+export type StudyMeterObserver = (event: StudyMeterEvent) => void
+
 /** Supplies the request allowance and all enclosing admission scopes. */
 export interface StudyMeterOptions {
 	readonly request: StudyLimit
 	readonly scopes: readonly StudyScopeInterface[]
 	readonly control: StudyControlInterface
+	readonly observer?: StudyMeterObserver
 }
 
 /** Records the settlement of one admitted request. */
-export type StudySettlementHandler = (usage: StudyUsage) => void
+export type StudySettlementHandler = (usage: StudyUsage, failure?: StudyFailure) => void
 
 /** Supplies one admitted request with its shared failure owner and settlement sink. */
 export interface StudyRequestOptions {

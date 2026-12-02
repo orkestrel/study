@@ -47,6 +47,15 @@ describe('study command arguments', () => {
 		expect(parseStudyArguments(['execute', 'files', '--out', 'tmp/studies/chosen'])).toMatchObject({
 			out: 'tmp/studies/chosen',
 		})
+		expect(parseStudyArguments(['execute', 'files', '--trace', 'tmp/trace.ndjson'])).toMatchObject({
+			trace: 'tmp/trace.ndjson',
+		})
+		expect(() => parseStudyArguments(['execute', 'files', '--trace', '../escape'])).toThrow(
+			/--trace.*escape/,
+		)
+		expect(() => parseStudyArguments(['check', 'files', '--trace', 'tmp/trace.ndjson'])).toThrow(
+			/--trace.*check/,
+		)
 		expect(() => parseStudyArguments(['execute', 'files', '--out', '../escape'])).toThrow(
 			/--out.*escape/,
 		)
@@ -128,17 +137,49 @@ describe('study command arguments', () => {
 		)
 	})
 
-	it('parses progress over a result with an optional first goal', () => {
+	it('parses progress over a result with optional first goal, follow, and format', () => {
 		expect(parseStudyArguments(['progress', 'result'])).toEqual({
 			command: 'progress',
 			target: 'result',
 			from: undefined,
+			follow: false,
+			format: 'json',
 		})
 		expect(parseStudyArguments(['progress', 'tmp/studies/result', '--from', 'read'])).toEqual({
 			command: 'progress',
 			target: 'tmp/studies/result',
 			from: 'read',
+			follow: false,
+			format: 'json',
 		})
+		expect(parseStudyArguments(['progress', 'result', '--follow'])).toEqual({
+			command: 'progress',
+			target: 'result',
+			from: undefined,
+			follow: true,
+			format: 'ndjson',
+		})
+		expect(
+			parseStudyArguments(['progress', 'result', '--follow', '--format', 'text', '--from', 'read']),
+		).toEqual({
+			command: 'progress',
+			target: 'result',
+			from: 'read',
+			follow: true,
+			format: 'text',
+		})
+		expect(() =>
+			parseStudyArguments(['progress', 'result', '--follow', '--format', 'json']),
+		).toThrow(/--follow requires --format ndjson or text/)
+		expect(() => parseStudyArguments(['progress', 'result', '--format', 'xml'])).toThrow(
+			/--format "xml" must be json, ndjson, or text/,
+		)
+		expect(() => parseStudyArguments(['progress', 'result', '--follow', '--follow'])).toThrow(
+			/--follow is duplicate/,
+		)
+		expect(() => parseStudyArguments(['progress', 'result', '--follow', 'true'])).toThrow(
+			/"true" is not a progress flag/,
+		)
 	})
 
 	it.each(STUDY_PROGRESS_REFUSALS)(
@@ -295,6 +336,8 @@ describe('forward-slash path arguments', () => {
 			command: 'progress',
 			target: result,
 			from: undefined,
+			follow: false,
+			format: 'json',
 		})
 	})
 

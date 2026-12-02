@@ -5,11 +5,13 @@ import type {
 	StudyObservation,
 	StudyProduct,
 	StudyScenario,
+	StudySeriesEvent,
 	StudySeriesOptions,
 	StudySessionInterface,
 	StudySinkInterface,
 	StudyTrial,
 } from '../types.js'
+import type { StudyMeterEvent, StudyScopeInterface } from './types.js'
 import { Budget } from '@orkestrel/budget'
 import { canonicalStringify, cloneJSONValue } from '@orkestrel/contract'
 import { isStudyError, StudyError } from '../errors.js'
@@ -71,11 +73,30 @@ export class StudySeries {
 			max: manifest.bounds.series.bytes,
 			consumer: (bytes: number) => bytes,
 		})
+		const started = performance.now()
+		const goals = manifest.schedule.reduce((total, trial) => {
+			const scenario = manifest.scenarios.find((entry) => entry.id === trial.scenario)
+			return total + (scenario?.goals.length ?? 0)
+		}, 0)
+		this.#emit({
+			event: 'start',
+			study: manifest.definition.name,
+			total: manifest.schedule.length,
+			goals,
+		})
 		const attempts: StudyAttempt[] = []
 		try {
-			for (const trial of manifest.schedule)
-				attempts.push(await this.#executeTrial(trial, control, scope, output, deadline))
+			for (const [index, trial] of manifest.schedule.entries())
+				attempts.push(await this.#executeTrial(trial, index, control, scope, output, deadline))
 		} finally {
+			const completed = attempts.filter((attempt) => attempt.failure === undefined).length
+			this.#emit({
+				event: 'done',
+				total: manifest.schedule.length,
+				completed,
+				failed: attempts.length - completed,
+				duration: Math.ceil(performance.now() - started),
+			})
 			scope.close()
 			control.close()
 		}
@@ -84,6 +105,7 @@ export class StudySeries {
 
 	async #executeTrial(
 		trial: StudyTrial,
+		index: number,
 		control: StudyControl,
 		series: StudyScope,
 		output: Budget<number>,
@@ -92,9 +114,18 @@ export class StudySeries {
 		const started = performance.now()
 		const scenario = this.#options.manifest.scenarios.find((entry) => entry.id === trial.scenario)
 		if (scenario === undefined) throw new StudyError('CONFIG', 'Scheduled scenario is absent')
+		this.#emit({
+			event: 'trial',
+			trial,
+			index,
+			total: this.#options.manifest.schedule.length,
+			state: 'start',
+			duration: undefined,
+			failure: undefined,
+		})
 		const prior = control.failure
 		const lease = new StudyTrialLease(trial, this.#options, control, series, deadline)
-		const executed = await this.#executeGoals(scenario, lease, control, series, output)
+		const executed = await this.#executeGoals(trial, scenario, lease, control, series, output)
 		const cleanup = await this.#release(lease, control, series)
 		const failure = control.failure
 		const observations: readonly StudyObservation[] = [
@@ -141,11 +172,21 @@ export class StudySeries {
 			const custody = control.failure ?? readStudyFailure(error)
 			throw new StudyError('CUSTODY', custody.message, custody)
 		}
+		this.#emit({
+			event: 'trial',
+			trial,
+			index,
+			total: this.#options.manifest.schedule.length,
+			state: 'finish',
+			duration: attempt.duration,
+			failure: attempt.failure,
+		})
 		return attempt
 	}
 
 	// Opens the lease and executes each goal while the trial stays open; a custody refusal releases the lease before it propagates.
 	async #executeGoals(
+		trial: StudyTrial,
 		scenario: StudyScenario,
 		lease: StudyTrialLease,
 		control: StudyControl,
@@ -160,7 +201,7 @@ export class StudySeries {
 				max: this.#options.manifest.bounds.trial.bytes,
 				consumer: (bytes: number) => bytes,
 			})
-			for (const goal of scenario.goals) {
+			for (const [index, goal] of scenario.goals.entries()) {
 				const { session, scope, evidence } = lease
 				if (
 					control.failure !== undefined ||
@@ -171,16 +212,38 @@ export class StudySeries {
 					break
 				series.check()
 				scope.check()
-				observations.push(
-					await this.#executeGoal(
-						goal,
-						session,
-						evidence,
-						control,
-						[scope, series],
-						[trialOutput, output],
-					),
+				this.#emit({
+					event: 'goal',
+					trial,
+					goal: goal.id,
+					index,
+					total: scenario.goals.length,
+					state: 'start',
+					duration: undefined,
+					usage: undefined,
+					failure: undefined,
+				})
+				const observation = await this.#executeGoal(
+					trial,
+					goal,
+					session,
+					evidence,
+					control,
+					[scope, series],
+					[trialOutput, output],
 				)
+				observations.push(observation)
+				this.#emit({
+					event: 'goal',
+					trial,
+					goal: goal.id,
+					index,
+					total: scenario.goals.length,
+					state: 'finish',
+					duration: observation.duration,
+					usage: observation.usage,
+					failure: observation.failure,
+				})
 			}
 		} catch (error) {
 			if (isStudyError(error) && error.code === 'CUSTODY') {
@@ -208,6 +271,7 @@ export class StudySeries {
 	}
 
 	async #executeGoal(
+		trial: StudyTrial,
 		goal: StudyGoal,
 		session: StudySessionInterface,
 		evidence: StudySinkInterface,
@@ -218,7 +282,13 @@ export class StudySeries {
 		const started = performance.now()
 		const bounds = this.#options.manifest.bounds
 		const scope = new StudyScope({ limit: bounds.goal, control, label: 'Goal' })
-		const meter = new StudyMeter({ request: bounds.request, scopes: [scope, ...parents], control })
+		const scopes = [scope, ...parents]
+		const meter = new StudyMeter({
+			request: bounds.request,
+			scopes,
+			control,
+			observer: (event) => this.#observeMeter(trial, goal.id, event, scopes),
+		})
 		const product = await this.#produce(
 			goal,
 			session,
@@ -285,6 +355,62 @@ export class StudySeries {
 		} finally {
 			meter.close()
 			scope.close()
+		}
+	}
+
+	#observeMeter(
+		trial: StudyTrial,
+		goal: string,
+		event: StudyMeterEvent,
+		scopes: readonly StudyScopeInterface[],
+	): void {
+		if (event.event === 'admit') {
+			this.#emit({
+				event: 'exchange',
+				trial,
+				goal,
+				role: event.charge.role,
+				state: 'start',
+				tokens: event.charge.tokens,
+				bytes: event.charge.bytes,
+				duration: undefined,
+				replayed: undefined,
+				failure: undefined,
+			})
+			return
+		}
+		this.#emit({
+			event: 'exchange',
+			trial,
+			goal,
+			role: event.usage.role,
+			state: 'finish',
+			tokens: event.usage.tokens,
+			bytes: event.usage.bytes,
+			duration: event.usage.duration,
+			replayed: event.usage.replayed,
+			failure: event.failure,
+		})
+		for (const scope of scopes) {
+			const remaining = scope.remaining
+			this.#emit({
+				event: 'budget',
+				trial,
+				goal,
+				label: scope.label,
+				calls: remaining.calls,
+				tokens: remaining.tokens,
+				bytes: remaining.bytes,
+				duration: remaining.duration,
+			})
+		}
+	}
+
+	#emit(event: StudySeriesEvent): void {
+		try {
+			this.#options.observer?.(event)
+		} catch {
+			/* Observer faults never alter execution custody. */
 		}
 	}
 }

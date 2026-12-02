@@ -336,4 +336,34 @@ process.on('message', frame => {
 			scratch.destroy()
 		}
 	}, 10000)
+
+	it('forwards bounded progress notifications without consuming request quota and ignores oversized payloads', async () => {
+		const scratch = createScratch()
+		const peer = createStudyPeer(
+			scratch,
+			`process.on('message', frame => {
+	if (frame?.operation === 'progress') process.send({ id: 0, operation: 'progress', value: frame.value })
+})`,
+		)
+		const received = createRecorder<readonly [unknown]>()
+		const channel = new StudyChannel({
+			endpoint: peer.child,
+			handle: async () => true,
+			abort: () => undefined,
+			progress: (value) => received.handler(value),
+		})
+		try {
+			channel.progress({ event: 'append', goal: 'write', name: 'note' })
+			channel.progress({ event: 'append', goal: 'write', name: 'x'.repeat(5000) })
+			await waitForCondition('progress notification delivered', () => received.count === 1, {
+				budget: 3000,
+			})
+			expect(received.calls).toEqual([[{ event: 'append', goal: 'write', name: 'note' }]])
+			expect(channel.signal.aborted).toBe(false)
+		} finally {
+			channel.close()
+			await peer.close()
+			scratch.destroy()
+		}
+	}, 10000)
 })

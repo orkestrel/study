@@ -441,6 +441,85 @@ export interface StudyStoreInterface {
 	finish(attempt: StudyAttempt): Promise<void>
 }
 
+/** Reports the start of a scheduled study series. */
+export interface StudySeriesStartEvent {
+	readonly event: 'start'
+	readonly study: string
+	readonly total: number
+	readonly goals: number
+}
+
+/** Reports one scheduled trial entering or leaving execution. */
+export interface StudySeriesTrialEvent {
+	readonly event: 'trial'
+	readonly trial: StudyTrial
+	readonly index: number
+	readonly total: number
+	readonly state: 'start' | 'finish'
+	readonly duration: number | undefined
+	readonly failure: StudyFailure | undefined
+}
+
+/** Reports one declared goal entering or leaving execution inside a trial. */
+export interface StudySeriesGoalEvent {
+	readonly event: 'goal'
+	readonly trial: StudyTrial
+	readonly goal: string
+	readonly index: number
+	readonly total: number
+	readonly state: 'start' | 'finish'
+	readonly duration: number | undefined
+	readonly usage: readonly StudyUsage[] | undefined
+	readonly failure: StudyFailure | undefined
+}
+
+/** Reports one admitted request starting or settling with its role, token, byte, and timing counts. */
+export interface StudySeriesExchangeEvent {
+	readonly event: 'exchange'
+	readonly trial: StudyTrial
+	readonly goal: string | undefined
+	readonly role: StudyRole
+	readonly state: 'start' | 'finish'
+	readonly tokens: number | undefined
+	readonly bytes: number | undefined
+	readonly duration: number | undefined
+	readonly replayed: true | undefined
+	readonly failure: StudyFailure | undefined
+}
+
+/** Reports the remaining allowance of one enclosing scope after admission or settlement. */
+export interface StudySeriesBudgetEvent {
+	readonly event: 'budget'
+	readonly trial: StudyTrial
+	readonly goal: string | undefined
+	readonly label: string
+	readonly calls: number
+	readonly tokens: number
+	readonly bytes: number
+	readonly duration: number
+}
+
+/** Reports completion of a scheduled study series with its terminal trial counts. */
+export interface StudySeriesDoneEvent {
+	readonly event: 'done'
+	readonly total: number
+	readonly completed: number
+	readonly failed: number
+	readonly duration: number
+}
+
+/** Names the execution milestones emitted during a study series without prompt or response text. */
+export type StudySeriesEvent =
+	| StudySeriesStartEvent
+	| StudySeriesTrialEvent
+	| StudySeriesGoalEvent
+	| StudySeriesExchangeEvent
+	| StudySeriesBudgetEvent
+	| StudySeriesDoneEvent
+
+/** Receives execution milestones synchronously without altering custody or admission. */
+export type StudySeriesObserver = (event: StudySeriesEvent) => void
+
 /** Holds the common engine's fixed execution inputs. */
 export interface StudySeriesOptions {
 	readonly manifest: StudyManifest
@@ -449,6 +528,8 @@ export interface StudySeriesOptions {
 	readonly signal: AbortSignal
 	/** Holds the checkpoint row value handed to each trial's opening; absent opens fresh state. */
 	readonly seed?: JSONValue
+	/** Receives lightweight execution milestones without altering custody. */
+	readonly observer?: StudySeriesObserver
 }
 
 /** Names how a grader establishes a criterion. */

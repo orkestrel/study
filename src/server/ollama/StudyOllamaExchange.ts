@@ -1,5 +1,5 @@
 import type { StudyAgentDispatch, StudyTicketInterface } from '@src/core'
-import type { OllamaTiming } from '@orkestrel/ollama'
+import type { OllamaMetrics } from '@orkestrel/ollama'
 import type { TimeoutInterface } from '@orkestrel/timeout'
 import type {
 	StudyOllamaActivity,
@@ -45,7 +45,7 @@ export class StudyOllamaExchange implements StudyOllamaWire {
 	#bytes: number
 	#text = ''
 	#terminal: StudyOllamaTerminal | undefined
-	#telemetry: OllamaTiming | undefined
+	#telemetry: OllamaMetrics | undefined
 	#settled = false
 	readonly #chunks: Uint8Array[] = []
 	#recorded = false
@@ -90,8 +90,8 @@ export class StudyOllamaExchange implements StudyOllamaWire {
 		return this.#terminal
 	}
 
-	/** Holds the daemon telemetry, the Ollama timing of the terminal row, after observation. */
-	get telemetry(): OllamaTiming | undefined {
+	/** Holds the daemon telemetry, the Ollama metrics of the terminal row, after observation. */
+	get telemetry(): OllamaMetrics | undefined {
 		return this.#telemetry
 	}
 
@@ -192,7 +192,7 @@ export class StudyOllamaExchange implements StudyOllamaWire {
 	 * @param terminal - The terminal the row validated as, or undefined when the row is not terminal.
 	 * @param telemetry - The daemon telemetry of that row, or undefined when it is not observed.
 	 */
-	observe(terminal: StudyOllamaTerminal | undefined, telemetry: OllamaTiming | undefined): void {
+	observe(terminal: StudyOllamaTerminal | undefined, telemetry: OllamaMetrics | undefined): void {
 		this.#terminal = terminal
 		this.#telemetry = telemetry
 	}

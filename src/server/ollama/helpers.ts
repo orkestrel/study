@@ -1,6 +1,6 @@
 import type { StudyProvider, StudyRole, StudyStop } from '@src/core'
 import type { JSONValue } from '@orkestrel/contract'
-import type { OllamaTiming } from '@orkestrel/ollama'
+import type { OllamaMetrics } from '@orkestrel/ollama'
 import type {
 	StudyOllamaAdmission,
 	StudyOllamaExtractFunction,
@@ -825,14 +825,14 @@ export function readStudyOllamaDigest(
 }
 
 /**
- * Reads daemon telemetry, the Ollama timing, from a terminal row without letting an observation fail the request.
+ * Reads daemon telemetry, the Ollama metrics, from a terminal row without letting an observation fail the request.
  * @param extract - The admitted extractor
  * @param record - The validated terminal row
  * @returns The raw telemetry, or undefined when absent or the extractor throws
  * @example
  * ```ts
  * const unreadable = (): never => {
- * 	throw new Error('Timing is unreadable')
+ * 	throw new Error('Metrics are unreadable')
  * }
  * readStudyOllamaTelemetry(unreadable, { done: true }) // undefined
  * ```
@@ -840,7 +840,7 @@ export function readStudyOllamaDigest(
 export function readStudyOllamaTelemetry(
 	extract: StudyOllamaExtractFunction,
 	record: Readonly<Record<string, unknown>>,
-): OllamaTiming | undefined {
+): OllamaMetrics | undefined {
 	try {
 		return extract(record)
 	} catch {
@@ -857,7 +857,7 @@ export function readStudyOllamaTelemetry(
  * buildStudyOllamaTelemetry(undefined) // null
  * ```
  */
-export function buildStudyOllamaTelemetry(telemetry: OllamaTiming | undefined): JSONValue {
+export function buildStudyOllamaTelemetry(telemetry: OllamaMetrics | undefined): JSONValue {
 	if (telemetry === undefined) return null
 	return {
 		durations: {

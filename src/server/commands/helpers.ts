@@ -9,11 +9,19 @@ import type {
 	StudyManifest,
 	StudyObservation,
 	StudyProfile,
+	StudyProgress,
 	StudyRubric,
 	StudyScenario,
 	StudySelection,
+	StudySeriesEvent,
 } from '@src/core'
-import type { StudyAttributionSource, StudyCommandArtifact, StudyDeclaration } from './types.js'
+import type { StudyAgentTraceMilestone } from '../agents/types.js'
+import type {
+	StudyAttributionSource,
+	StudyCommandArtifact,
+	StudyDeclaration,
+	StudyProgressAdvance,
+} from './types.js'
 import type {
 	StudyClosure,
 	StudyCost,
@@ -50,8 +58,8 @@ import {
 	parseStringField,
 } from '@orkestrel/contract'
 import { lstat } from 'node:fs/promises'
-import { realpathSync } from 'node:fs'
-import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import { existsSync, realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import {
 	containsArtifact,
 	decodeStudyJSON,
@@ -1120,4 +1128,193 @@ export function computeStudyLabelReport(labels: StudyLabelSheet | undefined): JS
 					},
 				}),
 	}
+}
+
+/**
+ * Resolves the canonical physical path of `path` by resolving its deepest existing ancestor.
+ * @param path - Host path whose deepest existing ancestor may carry links or case aliases
+ * @returns The resolved path with existing ancestors canonicalized
+ * @example Canonicalize a prospective path
+ * ```ts
+ * resolveStudyPhysicalPath('/tmp/study/trace.ndjson')
+ * ```
+ */
+export function resolveStudyPhysicalPath(path: string): string {
+	const absolute = resolve(path)
+	if (existsSync(absolute)) return realpathSync(absolute)
+	const parent = dirname(absolute)
+	if (parent === absolute) return absolute
+	return join(resolveStudyPhysicalPath(parent), basename(absolute))
+}
+
+/**
+ * Checks whether `candidate` equals or sits inside `directory` lexically or physically.
+ * @remarks
+ * Windows path resolution folds case (`process.platform === 'win32'`), so containment checks fold
+ * non-existent physical paths on Windows alone while keeping POSIX paths case-sensitive.
+ * @param directory - Enclosing directory path
+ * @param candidate - Prospective file or directory path
+ * @returns True if `candidate` equals or sits inside `directory`; false otherwise
+ * @example Check result containment
+ * ```ts
+ * isStudyContainedPath('/tmp/result', '/tmp/result/trace.ndjson') // true
+ * isStudyContainedPath('/tmp/result', '/tmp/trace.ndjson') // false
+ * ```
+ */
+export function isStudyContainedPath(directory: string, candidate: string): boolean {
+	const lexicalRoot = resolve(directory)
+	const lexicalTarget = resolve(candidate)
+	if (lexicalTarget === lexicalRoot || containsArtifact(lexicalRoot, lexicalTarget)) return true
+	const physicalRoot = resolveStudyPhysicalPath(lexicalRoot)
+	const physicalTarget = resolveStudyPhysicalPath(lexicalTarget)
+	if (physicalTarget === physicalRoot || containsArtifact(physicalRoot, physicalTarget)) return true
+	if (process.platform === 'win32') {
+		const foldedRoot = physicalRoot.toLowerCase()
+		const foldedTarget = physicalTarget.toLowerCase()
+		return foldedTarget === foldedRoot || containsArtifact(foldedRoot, foldedTarget)
+	}
+	return false
+}
+
+/**
+ * Formats one series execution milestone into a single status line without prompt or response text.
+ * @param event - Series milestone event
+ * @returns Formatted single-line summary carrying identity, counts, tokens, duration, or failure code
+ * @example Format a series start event
+ * ```ts
+ * formatStudySeriesLine({ event: 'start', study: 'demo', total: 2, goals: 4 })
+ * ```
+ */
+export function formatStudySeriesLine(event: StudySeriesEvent): string {
+	if (event.event === 'start')
+		return `[study] start ${event.study} trials=0/${event.total} goals=${event.goals}`
+	if (event.event === 'trial') {
+		const header = `[study] trial ${event.index + 1}/${event.total} ${event.trial.id} (${event.trial.scenario}/${event.trial.arm})`
+		if (event.state === 'start') return `${header} start`
+		const status =
+			event.failure === undefined
+				? 'ok'
+				: `fail:${event.failure.cause}${event.failure.role === undefined ? '' : `:${event.failure.role}`}`
+		return `${header} ${status} (${event.duration ?? 0}ms)`
+	}
+	if (event.event === 'goal') {
+		const header = `[study] ${event.trial.id} goal ${event.index + 1}/${event.total} ${event.goal}`
+		if (event.state === 'start') return `${header} start`
+		const tokens = (event.usage ?? []).reduce((total, entry) => total + (entry.tokens ?? 0), 0)
+		const status = event.failure === undefined ? 'ok' : `fail:${event.failure.cause}`
+		return `${header} ${status} tokens=${tokens} (${event.duration ?? 0}ms)`
+	}
+	if (event.event === 'exchange') {
+		const goal = event.goal ?? '-'
+		if (event.state === 'start')
+			return `[study] ${event.trial.id} ${goal} ${event.role} admit tokens<=${event.tokens ?? 0} bytes<=${event.bytes ?? 0}`
+		const status =
+			event.failure === undefined
+				? event.replayed === true
+					? 'replayed'
+					: 'ok'
+				: `fail:${event.failure.cause}`
+		return `[study] ${event.trial.id} ${goal} ${event.role} ${status} tokens=${event.tokens ?? 'unknown'} bytes=${event.bytes ?? 'unknown'} (${event.duration ?? 0}ms)`
+	}
+	if (event.event === 'budget')
+		return `[study] ${event.trial.id} ${event.goal ?? '-'} ${event.label} remaining calls=${event.calls} tokens=${event.tokens} bytes=${event.bytes} duration=${event.duration}ms`
+	return `[study] done completed=${event.completed}/${event.total} failed=${event.failed} (${event.duration}ms)`
+}
+
+/**
+ * Formats one lightweight worker trace milestone into a single status line without prompt or response text.
+ * @param milestone - Trace milestone emitted on `record` or `append`
+ * @param trial - Optional active trial identifier
+ * @returns Formatted single-line summary
+ * @example Format a trace milestone
+ * ```ts
+ * formatStudyTraceLine({ event: 'append', goal: 'write', name: 'note' }, 'r1-s1-a1')
+ * ```
+ */
+export function formatStudyTraceLine(milestone: StudyAgentTraceMilestone, trial?: string): string {
+	const scope = `${trial ?? '-'} ${milestone.goal ?? '-'}`
+	if (milestone.event === 'record') {
+		const cost = milestone.projected === undefined ? '' : ` cost=${milestone.projected}`
+		return `[study] ${scope} dispatch=${milestone.dispatch} estimate=${milestone.estimate}${cost}`
+	}
+	return `[study] ${scope} trace=${milestone.name}`
+}
+
+/**
+ * Formats one streamed `study progress --follow` advance line in `ndjson` or `text`.
+ * @param advance - Emitted trial, evidence, or seal advance
+ * @param format - Target stream encoding
+ * @returns Single formatted line without trailing newline
+ * @example Format a seal advance
+ * ```ts
+ * formatStudyProgressAdvance({ event: 'seal', id: 'run-1', sealed: true }, 'text')
+ * ```
+ */
+export function formatStudyProgressAdvance(
+	advance: StudyProgressAdvance,
+	format: 'ndjson' | 'text',
+): string {
+	if (format === 'ndjson') return JSON.stringify(valueToWire(advance))
+	if (advance.event === 'evidence')
+		return `[progress] ${advance.trial} ${advance.goal} #${advance.line} ${advance.name}`
+	if (advance.event === 'trial') {
+		const status = advance.failure === undefined ? 'ok' : `fail:${advance.failure.cause}`
+		return `[progress] ${advance.trial} ended ${status}`
+	}
+	return `[progress] ${advance.id} sealed`
+}
+
+/**
+ * Formats a one-shot `StudyProgress` snapshot into discrete lines for `ndjson` or `text`.
+ * @param progress - Complete snapshot from `readStudyProgress`
+ * @param format - Target encoding
+ * @returns Ordered lines without trailing newlines
+ * @example Format a progress snapshot as NDJSON
+ * ```ts
+ * formatStudyProgressSnapshot({ id: 'run-1', sealed: false, trials: [] }, 'ndjson')
+ * ```
+ */
+export function formatStudyProgressSnapshot(
+	progress: StudyProgress,
+	format: 'ndjson' | 'text',
+): readonly string[] {
+	if (format === 'ndjson') {
+		return [
+			...progress.trials.flatMap((trial) =>
+				trial.goals.length === 0
+					? [
+							JSON.stringify(
+								valueToWire({
+									event: 'trial',
+									trial: trial.trial.id,
+									horizon: trial.horizon,
+									ended: trial.ended,
+									failure: trial.failure,
+								}),
+							),
+						]
+					: trial.goals.map((goal) =>
+							JSON.stringify(
+								valueToWire({
+									event: 'goal',
+									trial: trial.trial.id,
+									ended: trial.ended,
+									...goal,
+								}),
+							),
+						),
+			),
+			JSON.stringify(valueToWire({ event: 'snapshot', id: progress.id, sealed: progress.sealed })),
+		]
+	}
+	return [
+		`[progress] ${progress.id} sealed=${String(progress.sealed)} trials=${progress.trials.length}`,
+		...progress.trials.flatMap((trial) => [
+			`[progress] trial=${trial.trial.id} ended=${String(trial.ended)} goals=${trial.goals.length}/${trial.horizon}${trial.failure === undefined ? '' : ` fail:${trial.failure.cause}`}`,
+			...trial.goals.map(
+				(goal) =>
+					`[progress] ${trial.trial.id} ${goal.goal} rows=${goal.rows.first}..${goal.rows.last} calls=${goal.usage.reduce((sum, entry) => sum + entry.calls, 0)}`,
+			),
+		]),
+	]
 }

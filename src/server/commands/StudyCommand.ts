@@ -7,6 +7,8 @@ import type {
 	StudyScenario,
 } from '@src/core'
 import type { JSONValue } from '@orkestrel/contract'
+import type { StreamTargetInterface } from '@orkestrel/console/server'
+import type { FileHandle } from 'node:fs/promises'
 import type { StudySealedResult } from '../stores/types.js'
 import type { StudyOllamaKeyedSelection, StudyOllamaReplaySelection } from '../ollama/types.js'
 import type {
@@ -49,8 +51,9 @@ import {
 	parseJSON,
 } from '@orkestrel/contract'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { constants, writeSync } from 'node:fs'
+import { lstat, mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StudyArtifactLoader } from '../processes/StudyArtifactLoader.js'
 import { StudyProcessDriver } from '../processes/StudyProcessDriver.js'
 import { StudyDaemonSession } from './StudyDaemonSession.js'
@@ -91,6 +94,8 @@ import {
 	computeStudyHistory,
 	computeStudyLabelReport,
 	computeStudyReport,
+	formatStudyProgressSnapshot,
+	isStudyContainedPath,
 	resolveStudyPath,
 	resolveStudyProfile,
 	readStudyDeclaration,
@@ -100,6 +105,8 @@ import {
 } from './helpers.js'
 import { parseStudyArguments } from './parsers.js'
 import { isStudyReplaySelection } from '../processes/validators.js'
+import { StudyProgressFollow } from './StudyProgressFollow.js'
+import { StudyProgressPresenter } from './StudyProgressPresenter.js'
 
 /**
  * Executes validated study operations with execution and grading custody kept independent.
@@ -116,24 +123,31 @@ import { isStudyReplaySelection } from '../processes/validators.js'
 export class StudyCommand {
 	readonly #root: string
 	readonly #entry: string
+	readonly #stdout: StreamTargetInterface
+	readonly #stderr: StreamTargetInterface
 
 	/**
 	 * Owns the trusted host entry and repository location without reading or writing files.
-	 * @param options - The repository root and built trusted application entry
+	 * @param options - The repository root, built trusted application entry, and optional output targets
 	 */
 	constructor(options: StudyCommandOptions) {
 		this.#root = resolve(options.root)
 		this.#entry = resolve(this.#root, options.entry)
+		this.#stdout = options.stdout ?? process.stdout
+		this.#stderr = options.stderr ?? process.stderr
 	}
 
 	/**
 	 * Parses command tokens once and executes their independent operation.
 	 * @param arguments_ - The exact command tokens
 	 * @param signal - The caller's execution cancellation
-	 * @returns Truthful operation metadata or a verified whole-horizon report
+	 * @returns Truthful operation metadata or a verified whole-horizon report; undefined when progress streamed directly to `stdout`
 	 * @throws StudyError - Thrown when arguments, declarations, identities, or custody fail
 	 */
-	async execute(arguments_: readonly string[], signal: AbortSignal): Promise<JSONValue> {
+	async execute(
+		arguments_: readonly string[],
+		signal: AbortSignal,
+	): Promise<JSONValue | undefined> {
 		const request = parseStudyArguments(arguments_)
 		signal.throwIfAborted()
 		if (request.command === 'check') {
@@ -443,6 +457,34 @@ export class StudyCommand {
 		const parent = await this.#temporary()
 		signal.throwIfAborted()
 		const directory = request.out === undefined ? join(parent, id) : this.#file(request.out)
+		const tracePath = request.trace === undefined ? undefined : this.#file(request.trace)
+		if (tracePath !== undefined && isStudyContainedPath(directory, tracePath))
+			throw new StudyError('CONFIG', '--trace path cannot fall inside the result directory')
+		if (tracePath !== undefined) {
+			const existing = await lstat(tracePath).catch((error: unknown) => {
+				if (matchesSystemError(error, 'ENOENT')) return undefined
+				throw error
+			})
+			if (existing !== undefined && (existing.isSymbolicLink() || existing.isDirectory()))
+				throw new StudyError('CONFIG', '--trace path must name a writable regular file')
+			await mkdir(dirname(tracePath), { recursive: true })
+			await checkStudyDirectory(dirname(tracePath))
+		}
+		const traceHandle =
+			tracePath === undefined
+				? undefined
+				: await open(
+						tracePath,
+						constants.O_WRONLY |
+							constants.O_CREAT |
+							constants.O_TRUNC |
+							(constants.O_NOFOLLOW ?? 0),
+						0o666,
+					)
+		const presenter = new StudyProgressPresenter({
+			stderr: this.#stderr,
+			trace: this.#traceWriter(traceHandle),
+		})
 		const scratch = await mkdtemp(join(parent, 'scratch-'))
 		try {
 			const daemon =
@@ -537,6 +579,7 @@ export class StudyCommand {
 					driver: preparation.definition.driver,
 					adapter: join(preparation.bundle, 'index.ts'),
 					directory: scratch,
+					observer: (milestone) => presenter.trace(milestone),
 					...(preparation.closure === undefined ? {} : { closure: preparation.closure }),
 					...(destinations === undefined ? {} : { exchanges: destinations }),
 					...(replay === undefined ? {} : { replay }),
@@ -548,6 +591,7 @@ export class StudyCommand {
 					driver,
 					store,
 					signal,
+					observer: (event) => presenter.series(event),
 					...(segment.seed === undefined ? {} : { seed: segment.seed }),
 				}).execute()
 				await daemon?.stop()
@@ -576,6 +620,8 @@ export class StudyCommand {
 				await daemon?.stop()
 			}
 		} finally {
+			presenter.close()
+			await traceHandle?.close()
 			await rm(scratch, { recursive: true, force: true, maxRetries: 3 })
 		}
 	}
@@ -962,7 +1008,10 @@ export class StudyCommand {
 		return { result: view, evidence: await collectStudyEvidence(view) }
 	}
 
-	async #progress(request: StudyProgressRequest, signal: AbortSignal): Promise<JSONValue> {
+	async #progress(
+		request: StudyProgressRequest,
+		signal: AbortSignal,
+	): Promise<JSONValue | undefined> {
 		const path = this.#location(request.target)
 		await checkStudyDirectory(path).catch((error: unknown) => {
 			if (matchesSystemError(error, 'ENOENT'))
@@ -981,6 +1030,32 @@ export class StudyCommand {
 		const manifest = decodeStudyJSON(bytes)
 		if (!isStudyCustodyManifest(manifest))
 			throw new StudyError('CUSTODY', 'Invalid execution manifest')
+		if (request.follow) {
+			const horizons = new Map(
+				manifest.scenarios.map(
+					(scenario) => [scenario.id, scenario.goals.map(({ id }) => id)] as const,
+				),
+			)
+			if (
+				request.from !== undefined &&
+				manifest.schedule.some(
+					(trial) => !(horizons.get(trial.scenario) ?? []).includes(request.from ?? ''),
+				)
+			)
+				throw new StudyError(
+					'CONFIG',
+					`Goal ${JSON.stringify(request.from)} is not declared by every scheduled scenario`,
+				)
+			await new StudyProgressFollow({
+				directory: path,
+				manifest,
+				from: request.from,
+				format: request.format === 'text' ? 'text' : 'ndjson',
+				stdout: this.#stdout,
+				signal,
+			}).execute()
+			return undefined
+		}
 		const roots = this.#roots(manifest)
 		const options = {
 			root: this.#root,
@@ -1010,6 +1085,11 @@ export class StudyCommand {
 				JSON.stringify(valueToWire({ ...options, operation: 'progress', input: { targets: [] } })),
 			),
 		)
+		if (request.format !== 'json') {
+			for (const line of formatStudyProgressSnapshot(progress, request.format))
+				this.#stdout.write(`${line}\n`)
+			return undefined
+		}
 		return valueToWire({ command: 'progress', progress })
 	}
 
@@ -1194,5 +1274,12 @@ export class StudyCommand {
 				roots: [resolveStudyInstrument(this.#entry)],
 			}).inspect(),
 		)
+	}
+
+	#traceWriter(handle: FileHandle | undefined): ((line: string) => void) | undefined {
+		if (handle === undefined) return undefined
+		return (line) => {
+			writeSync(handle.fd, `${line}\n`, undefined, 'utf8')
+		}
 	}
 }

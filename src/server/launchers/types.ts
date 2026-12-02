@@ -1,4 +1,5 @@
 import type { StudyAllowance, StudyProviderDigest } from '@src/core'
+import type { StreamTargetInterface } from '@orkestrel/console/server'
 import type { StudyExecutionSelector } from '../commands/types.js'
 import type { StudyResultView } from '../stores/types.js'
 import type { StudyInstall } from './StudyInstall.js'
@@ -70,14 +71,15 @@ export interface StudyInstallProvider {
 }
 
 /**
- * Selects, per stream, whether a launched child's output goes to this process or into the result.
+ * Selects, per stream, whether a launched child's output goes to this process, a stream target, or into the result.
  * @remarks
- * A stream set to `true` is forwarded to this process; a stream set to `false` is captured as the
- * result's text.
+ * `stdout` set to `true` forwards to `process.stdout`, and `false` captures into the result.
+ * `stderr` set to `true` forwards to `process.stderr`, a `StreamTargetInterface` forwards live
+ * chunks to that target, and `false` captures only into the bounded tail of the result.
  */
 export interface StudyLaunchForward {
 	readonly stdout: boolean
-	readonly stderr: boolean
+	readonly stderr: boolean | StreamTargetInterface
 }
 
 /**

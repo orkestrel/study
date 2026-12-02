@@ -101,3 +101,25 @@ export function scanStudyAbsolutePaths(profile: StudyProfile): readonly string[]
 export function computeStudyExecutionDuration(bounds: StudyAllowance): number {
 	return bounds.series.duration + STUDY_LAUNCH_CLEANUP + STUDY_LAUNCH_DURATION
 }
+
+/**
+ * Decodes a bounded stderr byte tail to UTF-8, dropping any leading incomplete codepoint slice.
+ * @param chunks - Ordered tail byte buffers
+ * @param truncated - If `true`, earlier stderr bytes were dropped; if `false`, the full stream is present
+ * @returns The decoded UTF-8 tail string
+ * @example Decode an untruncated tail
+ * ```ts
+ * import { decodeStudyTail } from '@orkestrel/study/server'
+ *
+ * decodeStudyTail([Buffer.from('ready\n')], false) // 'ready\n'
+ * ```
+ */
+export function decodeStudyTail(chunks: readonly Buffer[], truncated: boolean): string {
+	const joined = Buffer.concat(chunks)
+	if (!truncated || joined.byteLength === 0) return joined.toString('utf8')
+	// Skip up to three leading UTF-8 continuation bytes so a tail slice never starts with U+FFFD.
+	const offset = [0, 1, 2].find(
+		(index) => index >= joined.byteLength || ((joined[index] ?? 0) & 0xc0) !== 0x80,
+	)
+	return joined.subarray(offset ?? 3).toString('utf8')
+}

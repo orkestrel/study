@@ -5,6 +5,7 @@ import type {
 	StudyAssessment,
 	StudyIdentity,
 	StudyKeyedSource,
+	StudyManifest,
 	StudyProfile,
 	StudyRole,
 	StudyRubric,
@@ -16,6 +17,7 @@ import type {
 	StudyTrial,
 } from '@src/core'
 import type { JSONValue } from '@orkestrel/contract'
+import type { StreamTargetInterface } from '@orkestrel/console/server'
 import type { StudyArtifactLoader } from '../processes/StudyArtifactLoader.js'
 import type { StudyAssessmentStore } from '../stores/StudyAssessmentStore.js'
 import type { StudyPacketBundle, StudySealedResult } from '../stores/types.js'
@@ -27,6 +29,10 @@ import type { StudyOllamaKeyedSelection, StudyOllamaReplaySelection } from '../o
 export interface StudyCommandOptions {
 	readonly root: string
 	readonly entry: string
+	/** Overrides the standard output target for streaming progress formats. Default: `process.stdout`. */
+	readonly stdout?: StreamTargetInterface
+	/** Overrides the standard error target for live execution progress narration. Default: `process.stderr`. */
+	readonly stderr?: StreamTargetInterface
 }
 
 /** Supplies the resolved provider, trial population, workspace, and execution cancellation. */
@@ -73,6 +79,8 @@ export interface StudyExecutionRequest extends StudyTargetSelector, StudyExecuti
 	readonly keyed?: StudyOllamaKeyedSelection
 	/** Extends a sealed open recording with a strict continuation of every scenario's goals. */
 	readonly extend?: string
+	/** Writes external NDJSON execution milestones outside the result directory. */
+	readonly trace?: string
 }
 
 /** Names the sealed source result, source trial, and goal whose checkpoint row seeds an execution. */
@@ -156,13 +164,71 @@ export interface StudyReportRequest {
 	readonly assessment: string
 }
 
+/** Names the supported output encodings for `study progress`. */
+export type StudyProgressFormat = 'json' | 'ndjson' | 'text'
+
 /** Holds a read-only progress request over a live or sealed result. */
 export interface StudyProgressRequest {
 	readonly command: 'progress'
 	readonly target: string
 	/** Names the first goal each trial lists; undefined lists each trial's last goal. */
 	readonly from: string | undefined
+	/** Streams live advances until `seal.json` arrives when `true`; reads one snapshot when `false`. */
+	readonly follow: boolean
+	/** Selects the output encoding: `json`, `ndjson`, or `text`. */
+	readonly format: StudyProgressFormat
 }
+
+/** Configures live standard-error narration and optional external NDJSON tracing for an execution. */
+export interface StudyProgressPresenterOptions {
+	/** Targets the stream receiving narration. Default: `process.stderr`. */
+	readonly stderr?: StreamTargetInterface
+	/** Forces `tty` single-line redraw or `line` discrete transitions; inferred from `stderr.isTTY` when omitted. */
+	readonly mode?: 'tty' | 'line'
+	/** Overrides the heartbeat interval in milliseconds. Default: `STUDY_HEARTBEAT_DURATION`. */
+	readonly heartbeat?: number
+	/** Receives each serialized NDJSON milestone line when external `--trace` is enabled. */
+	readonly trace?: ((line: string) => void) | undefined
+}
+
+/** Configures a live progress follower over an execution directory until sealing. */
+export interface StudyProgressFollowOptions {
+	/** Resolved result directory containing `execution/` and eventually `seal.json`. */
+	readonly directory: string
+	/** Validated execution manifest of the result. */
+	readonly manifest: StudyManifest
+	/** Optional starting goal id filter; undefined emits every goal. */
+	readonly from: string | undefined
+	/** Stream output encoding (`ndjson` or `text`). */
+	readonly format: Extract<StudyProgressFormat, 'ndjson' | 'text'>
+	/** Destination stream target receiving emitted advance lines. */
+	readonly stdout: StreamTargetInterface
+	/** Cancellation signal stopping watch and timers cleanly. */
+	readonly signal: AbortSignal
+	/** Optional fallback check interval in milliseconds. Default: `STUDY_FOLLOW_INTERVAL`. */
+	readonly interval?: number
+}
+
+/** Represents one streamed advance emitted by `study progress --follow`. */
+export type StudyProgressAdvance =
+	| {
+			readonly event: 'evidence'
+			readonly trial: string
+			readonly goal: string
+			readonly line: number
+			readonly name: string
+	  }
+	| {
+			readonly event: 'trial'
+			readonly trial: string
+			readonly ended: true
+			readonly failure: StudyFailure | undefined
+	  }
+	| {
+			readonly event: 'seal'
+			readonly id: string
+			readonly sealed: true
+	  }
 
 /** Holds a read-only history request over the results under one directory. */
 export interface StudyHistoryRequest {

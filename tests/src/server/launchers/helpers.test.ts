@@ -10,6 +10,7 @@ import {
 	buildStudyFixtureProfile,
 	buildStudySelectors,
 	computeStudyExecutionDuration,
+	decodeStudyTail,
 	scanStudyAbsolutePaths,
 } from '../../../../src/server/launchers/helpers.js'
 import { buildStudyDaemonProvider, buildStudyProfile } from '../../../setupStudy.js'
@@ -114,5 +115,14 @@ describe('computeStudyExecutionDuration', () => {
 				series: { ...bounds.series, duration: 86400000 },
 			}),
 		).toBe(86475000)
+	})
+})
+
+describe('decodeStudyTail', () => {
+	it('drops leading UTF-8 continuation bytes after tail truncation while keeping untruncated text intact', () => {
+		const full = Buffer.from('€ok', 'utf8')
+		expect(decodeStudyTail([full], false)).toBe('€ok')
+		expect(decodeStudyTail([full.subarray(1)], true)).toBe('ok')
+		expect(decodeStudyTail([], true)).toBe('')
 	})
 })

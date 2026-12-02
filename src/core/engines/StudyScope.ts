@@ -1,4 +1,4 @@
-import type { StudyCharge, StudyFailure, StudyUsage } from '../types.js'
+import type { StudyCharge, StudyFailure, StudyLimit, StudyUsage } from '../types.js'
 import type { StudyScopeInterface, StudyScopeOptions } from './types.js'
 import { Abort } from '@orkestrel/abort'
 import { Budget } from '@orkestrel/budget'
@@ -46,6 +46,27 @@ export class StudyScope implements StudyScopeInterface {
 			signal: this.#listeners.signal,
 		})
 		this.#timeout.start()
+	}
+
+	/** Names the scope's diagnostic label. */
+	get label(): string {
+		return this.#options.label
+	}
+
+	/** Reports the remaining unreserved calls, tokens, bytes, and milliseconds. */
+	get remaining(): StudyLimit {
+		const charges = [...this.#reservations.values()]
+		const tokens = charges.reduce((total, entry) => total + entry.tokens, 0)
+		const bytes = charges.reduce((total, entry) => total + entry.bytes, 0)
+		return {
+			calls: Math.max(0, this.#calls.remaining - this.#reservations.size),
+			tokens: Math.max(0, this.#tokens.remaining - tokens),
+			bytes: Math.max(0, this.#bytes.remaining - bytes),
+			duration: Math.max(
+				0,
+				this.#options.limit.duration - Math.ceil(performance.now() - this.#started),
+			),
+		}
 	}
 
 	/** Checks cumulative consumption and every pending ceiling before admission.

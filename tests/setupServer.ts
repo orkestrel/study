@@ -84,7 +84,7 @@ import { BudgetError as LocalBudgetError, isBudgetError } from '@orkestrel/budge
 import { isArray, isInteger, isObject, isRecord, parseJSON } from '@orkestrel/contract'
 import { createMCPLegacy, createMCPServer } from '@orkestrel/mcp'
 import { createMCPRoutes } from '@orkestrel/mcp/server'
-import { createOllama, extractTiming } from '@orkestrel/ollama'
+import { createOllama, extractMetrics } from '@orkestrel/ollama'
 import { createOllamaFixture } from '@orkestrel/ollama/server'
 import { createDispatcher } from '@orkestrel/router'
 import { createServer as createHost } from '@orkestrel/server'
@@ -1406,7 +1406,7 @@ export function createStudyAdapter() { return {
  validate() { appendFileSync(${JSON.stringify(join(scratch.path, 'validations.log'))}, String(process.pid) + '\\n') },
  driver({ subject, provider, profile, exchanges, replay }) { return { async open(trial, signal) {
   appendFileSync(${JSON.stringify(join(scratch.path, 'workers.log'))}, String(process.pid) + '\\n')
-  const transport = new subject.StudyOllamaTransport({ url: profile.provider.url, room: profile.room, limit: profile.bounds.request, models: { model: { name: profile.provider.model, digest: profile.provider.digest.model }, ...(profile.provider.judge === undefined ? {} : { judge: { name: profile.provider.judge, digest: profile.provider.digest.judge } }), ...(profile.provider.triage === undefined ? {} : { triage: { name: profile.provider.triage, digest: profile.provider.digest.triage } }) }, roles: profile.settings.roles ?? { agent: profile.settings.procedure[0].policy }, metadata: profile.settings.metadata, exchanges, signal, observe: false, extract: provider.extractTiming, ...(replay === undefined ? {} : { replay }) })
+  const transport = new subject.StudyOllamaTransport({ url: profile.provider.url, room: profile.room, limit: profile.bounds.request, models: { model: { name: profile.provider.model, digest: profile.provider.digest.model }, ...(profile.provider.judge === undefined ? {} : { judge: { name: profile.provider.judge, digest: profile.provider.digest.judge } }), ...(profile.provider.triage === undefined ? {} : { triage: { name: profile.provider.triage, digest: profile.provider.digest.triage } }) }, roles: profile.settings.roles ?? { agent: profile.settings.procedure[0].policy }, metadata: profile.settings.metadata, exchanges, signal, observe: false, extract: provider.extractMetrics, ...(replay === undefined ? {} : { replay }) })
   return {
    async execute(goal, context) {
     transport.prepare({ goal: goal.id, context })
@@ -3474,7 +3474,7 @@ export function buildOllamaTransportOptions(
 		},
 		signal: new AbortController().signal,
 		observe: false,
-		extract: extractTiming,
+		extract: extractMetrics,
 		...change,
 	}
 }
@@ -5685,7 +5685,7 @@ export const STUDY_PARTICIPLES_KEPT = Object.freeze({
 		'accounting',
 		'sibling',
 	],
-	// A name that mirrors an external field: Ollama `message.thinking` and `OllamaTiming`, the Node `encoding` option.
+	// A name that mirrors an external field: Ollama `message.thinking` and `OllamaMetrics`, the Node `encoding` option.
 	mirror: ['encoding', 'thinking'],
 	// A lifecycle state that is in progress when it is read.
 	lifecycle: ['pending', 'running', 'stopping', 'waiting', 'creating', 'sealing'],

@@ -1,9 +1,10 @@
-import type { StudyAgentResponse } from './types.js'
-import { matchesStudyKeys } from '@src/core'
+import type { StudyAgentResponse, StudyAgentTraceMilestone } from './types.js'
+import { isStudyName, matchesStudyKeys } from '@src/core'
 import {
 	holds,
 	isArray,
 	isBoolean,
+	isFiniteNumber,
 	isJSONValue,
 	isNumber,
 	isRecord,
@@ -47,4 +48,35 @@ export function isStudyAgentResponse(value: unknown): value is StudyAgentRespons
 					(isNumber(value[key]) && Number.isSafeInteger(value[key]) && value[key] >= 0),
 			),
 	)
+}
+
+/**
+ * Checks whether a value is a bounded trace milestone carrying no prompt or response text.
+ * @param value - The candidate milestone.
+ * @returns True if the value is a valid record or append milestone; false otherwise.
+ * @example
+ * ```ts
+ * isStudyTraceMilestone({ event: 'append', goal: 'write', name: 'note' }) // true
+ * ```
+ */
+export function isStudyTraceMilestone(value: unknown): value is StudyAgentTraceMilestone {
+	return holds(() => {
+		if (!isRecord(value)) return false
+		if (value.goal !== undefined && !isStudyName(value.goal)) return false
+		if (value.event === 'record') {
+			return (
+				matchesStudyKeys(value, ['event', 'dispatch', 'estimate'], ['goal', 'projected']) &&
+				isNumber(value.dispatch) &&
+				Number.isSafeInteger(value.dispatch) &&
+				value.dispatch > 0 &&
+				isFiniteNumber(value.estimate) &&
+				value.estimate >= 0 &&
+				(value.projected === undefined || isFiniteNumber(value.projected))
+			)
+		}
+		if (value.event === 'append') {
+			return matchesStudyKeys(value, ['event', 'name'], ['goal']) && isStudyName(value.name)
+		}
+		return false
+	})
 }

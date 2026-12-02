@@ -6,6 +6,7 @@ import type {
 	StudyExchangeAttempt,
 } from '../stores/types.js'
 import type { StudyOllamaReplayInterface } from '../ollama/types.js'
+import type { StudyAgentTraceMilestone } from '../agents/types.js'
 import type { JSONValue } from '@orkestrel/contract'
 import {
 	StudyControl,
@@ -330,6 +331,7 @@ export class StudyWorker {
 			...modules,
 			profile: value.profile,
 			directory: value.directory,
+			observer: (milestone) => this.#progress(milestone),
 			...(this.#exchanges === undefined ? {} : { exchanges: this.#exchanges }),
 			...(this.#replay === undefined ? {} : { replay: this.#replay }),
 		})
@@ -442,5 +444,10 @@ export class StudyWorker {
 				...(init.signal === undefined || init.signal === null ? [] : [init.signal]),
 			]),
 		})
+	}
+
+	#progress(milestone: StudyAgentTraceMilestone): void {
+		if (this.#channel === undefined || this.#control.failure !== undefined) return
+		this.#channel.progress(valueToWire(milestone))
 	}
 }

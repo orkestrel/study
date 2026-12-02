@@ -1,11 +1,14 @@
 import type { ChildProcess } from 'node:child_process'
 import type { StudyLaunchForward, StudyLaunchResult } from './types.js'
 import { StudyError } from '@src/core'
+import { isStreamTarget } from '@orkestrel/console/server'
+import { StringDecoder } from 'node:string_decoder'
 import { drainStudyChild, terminateStudyChild } from '../processes/helpers.js'
-import { STUDY_LAUNCH_BYTES } from './constants.js'
+import { STUDY_LAUNCH_BYTES, STUDY_LAUNCH_TAIL } from './constants.js'
+import { decodeStudyTail } from './helpers.js'
 
 /**
- * Supervises one launched command child until it closes under its output allowance and deadline.
+ * Supervises one launched command child until it closes under its stdout allowance and deadline.
  * @example
  * ```ts
  * import { spawn } from 'node:child_process'
@@ -26,6 +29,8 @@ export class StudyLaunchChild {
 	readonly #stderr: Buffer[] = []
 	readonly #terminated = new AbortController()
 	#bytes = 0
+	#tailBytes = 0
+	#tailTruncated = false
 	#failure: Error | undefined
 	#expired = false
 	#executed = false
@@ -33,7 +38,7 @@ export class StudyLaunchChild {
 	/** Binds one spawned child to its deadline, output route and the launcher's interruption.
 	 * @param child - The spawned child; `execute` subscribes before any of its events can fire.
 	 * @param duration - The deadline in milliseconds.
-	 * @param forward - Each stream forwarded to this process when `true`, or captured as the result's text when `false`.
+	 * @param forward - Each stream forwarded to this process or target, or captured into the result.
 	 * @param signal - The launcher's interruption; an abort terminates the child and reports 130.
 	 */
 	constructor(
@@ -57,6 +62,8 @@ export class StudyLaunchChild {
 		this.#executed = true
 		const child = this.#child
 		const signal = this.#signal
+		const target = isStreamTarget(this.#forward.stderr) ? this.#forward.stderr : undefined
+		const decoder = target === undefined ? undefined : new StringDecoder('utf8')
 		return new Promise((resolve, reject) => {
 			const listeners = new AbortController()
 			this.#terminated.signal.addEventListener('abort', () => drainStudyChild(child), {
@@ -77,7 +84,7 @@ export class StudyLaunchChild {
 				else this.#stdout.push(chunk)
 			})
 			child.stderr?.on('data', (chunk: Buffer) => {
-				if (this.#measure(chunk)) this.#writeStderr(chunk)
+				this.#writeStderr(chunk, decoder)
 			})
 			child.once('error', (error) => {
 				this.#failure ??= error
@@ -85,6 +92,10 @@ export class StudyLaunchChild {
 			child.once('close', (code) => {
 				clearTimeout(timer)
 				listeners.abort()
+				if (decoder !== undefined && target !== undefined) {
+					const trailing = decoder.end()
+					if (trailing !== '') target.write(trailing)
+				}
 				if (this.#failure !== undefined) {
 					reject(this.#failure)
 					return
@@ -95,17 +106,19 @@ export class StudyLaunchChild {
 							`study: DEADLINE: Process tree exceeded its ${this.#duration} ms deadline\n`,
 						),
 					)
+				const resolvedCode = signal.aborted ? 130 : this.#expired ? 124 : (code ?? 1)
+				const retainTail = this.#forward.stderr === false || resolvedCode !== 0
 				resolve({
-					code: signal.aborted ? 130 : this.#expired ? 124 : (code ?? 1),
+					code: resolvedCode,
 					stdout: Buffer.concat(this.#stdout).toString('utf8'),
-					stderr: Buffer.concat(this.#stderr).toString('utf8'),
+					stderr: retainTail ? decodeStudyTail(this.#stderr, this.#tailTruncated) : '',
 				})
 			})
 			if (signal.aborted) this.#terminate()
 		})
 	}
 
-	// Counts a chunk against the shared stdout and stderr allowance; an overflow retains the failure and terminates the tree.
+	// Counts stdout chunks against the 16 MiB allowance; stderr progress never triggers this limit.
 	#measure(chunk: Buffer): boolean {
 		this.#bytes += chunk.byteLength
 		if (this.#bytes <= STUDY_LAUNCH_BYTES) return true
@@ -119,8 +132,42 @@ export class StudyLaunchChild {
 		terminateStudyChild(this.#child)
 	}
 
-	#writeStderr(chunk: Buffer): void {
+	#writeStderr(chunk: Buffer, decoder?: StringDecoder): void {
+		this.#recordTail(chunk)
+		if (isStreamTarget(this.#forward.stderr)) {
+			const text = decoder === undefined ? chunk.toString('utf8') : decoder.write(chunk)
+			if (text !== '') this.#forward.stderr.write(text)
+			return
+		}
 		if (this.#forward.stderr) process.stderr.write(chunk)
-		else this.#stderr.push(chunk)
+	}
+
+	#recordTail(chunk: Buffer): void {
+		if (chunk.byteLength === 0) return
+		if (chunk.byteLength >= STUDY_LAUNCH_TAIL) {
+			this.#stderr.splice(
+				0,
+				this.#stderr.length,
+				chunk.subarray(chunk.byteLength - STUDY_LAUNCH_TAIL),
+			)
+			this.#tailBytes = STUDY_LAUNCH_TAIL
+			this.#tailTruncated = true
+			return
+		}
+		this.#stderr.push(chunk)
+		this.#tailBytes += chunk.byteLength
+		while (this.#tailBytes > STUDY_LAUNCH_TAIL) {
+			this.#tailTruncated = true
+			const head = this.#stderr[0]
+			if (head === undefined) break
+			const overflow = this.#tailBytes - STUDY_LAUNCH_TAIL
+			if (head.byteLength <= overflow) {
+				this.#stderr.shift()
+				this.#tailBytes -= head.byteLength
+			} else {
+				this.#stderr[0] = head.subarray(overflow)
+				this.#tailBytes -= overflow
+			}
+		}
 	}
 }

@@ -1,6 +1,9 @@
 import { STUDY_TRUNCATION_VALUES, STUDY_INVALID_TRUNCATIONS } from '../../../setupStudy.js'
 import { describe, expect, it } from 'vitest'
-import { isStudyAgentResponse } from '../../../../src/server/agents/validators.js'
+import {
+	isStudyAgentResponse,
+	isStudyTraceMilestone,
+} from '../../../../src/server/agents/validators.js'
 import {
 	STUDY_SCRIPT_INVALID_RESPONSES,
 	STUDY_SCRIPT_MANY_CALLS,
@@ -38,5 +41,24 @@ describe('isStudyAgentResponse', () => {
 			expect(isStudyAgentResponse({ content: 'receipt', calls: [], truncated })).toBe(true)
 		for (const truncated of STUDY_INVALID_TRUNCATIONS)
 			expect(isStudyAgentResponse({ content: 'receipt', calls: [], truncated })).toBe(false)
+	})
+})
+
+describe('isStudyTraceMilestone', () => {
+	it('accepts bounded record and append milestones and refuses extra keys or non-name events', () => {
+		expect(
+			isStudyTraceMilestone({
+				event: 'record',
+				goal: 'write',
+				dispatch: 1,
+				estimate: 40,
+				projected: 141,
+			}),
+		).toBe(true)
+		expect(isStudyTraceMilestone({ event: 'append', goal: 'write', name: 'note' })).toBe(true)
+		expect(
+			isStudyTraceMilestone({ event: 'append', goal: 'write', name: 'note', value: 'secret' }),
+		).toBe(false)
+		expect(isStudyTraceMilestone({ event: 'record', dispatch: 0, estimate: 1 })).toBe(false)
 	})
 })

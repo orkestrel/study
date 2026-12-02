@@ -6,6 +6,10 @@ import { StudyDeadline } from '../../../../src/core/engines/StudyDeadline.js'
 import { StudyLaunchChild } from '../../../../src/server/launchers/StudyLaunchChild.js'
 import { STUDY_DRAIN_DURATION } from '../../../../src/server/processes/constants.js'
 import {
+	STUDY_LAUNCH_BYTES,
+	STUDY_LAUNCH_TAIL,
+} from '../../../../src/server/launchers/constants.js'
+import {
 	readStudyOrphan,
 	releaseStudyPid,
 	spawnStudyScript,
@@ -152,4 +156,59 @@ describe('StudyLaunchChild', () => {
 		expect(() => child.execute()).toThrow('Study launch can execute only once')
 		expect((await launch).code).toBe(0)
 	})
+
+	it('streams stderr live to a target, keeps only a 64 KiB tail on non-zero exit, and enforces 16 MiB solely on stdout', async () => {
+		const chunks: string[] = []
+		const largeStderr = await new StudyLaunchChild(
+			spawnStudyScript(
+				`process.stderr.write('head-'.repeat(20000)); process.stderr.write('tail-marker'); process.stdout.write('ok')`,
+			),
+			10000,
+			{
+				stdout: false,
+				stderr: {
+					write: (text) => {
+						chunks.push(text)
+						return true
+					},
+				},
+			},
+			new AbortController().signal,
+		).execute()
+		expect(largeStderr.code).toBe(0)
+		expect(largeStderr.stdout).toBe('ok')
+		expect(largeStderr.stderr).toBe('')
+		expect(chunks.join('')).toContain('tail-marker')
+		expect(Buffer.byteLength(chunks.join(''), 'utf8')).toBeGreaterThan(STUDY_LAUNCH_TAIL)
+
+		const failedChunks: string[] = []
+		const failed = await new StudyLaunchChild(
+			spawnStudyScript(
+				`process.stderr.write('A'.repeat(${String(STUDY_LAUNCH_TAIL + 500)})); process.stderr.write('END'); process.exit(2)`,
+			),
+			10000,
+			{
+				stdout: false,
+				stderr: {
+					write: (text) => {
+						failedChunks.push(text)
+						return true
+					},
+				},
+			},
+			new AbortController().signal,
+		).execute()
+		expect(failed.code).toBe(2)
+		expect(Buffer.byteLength(failed.stderr, 'utf8')).toBe(STUDY_LAUNCH_TAIL)
+		expect(failed.stderr.endsWith('END')).toBe(true)
+		expect(failedChunks.join('')).toContain('AAA')
+
+		const overflow = new StudyLaunchChild(
+			spawnStudyScript(`process.stdout.write(Buffer.alloc(${String(STUDY_LAUNCH_BYTES + 1)}))`),
+			10000,
+			{ stdout: false, stderr: false },
+			new AbortController().signal,
+		).execute()
+		await expect(overflow).rejects.toThrow('Study command output exceeds the 16 MiB host allowance')
+	}, 20000)
 })

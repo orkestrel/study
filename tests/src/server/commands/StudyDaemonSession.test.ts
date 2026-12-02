@@ -210,7 +210,12 @@ describe('execution-owned daemon staging', () => {
 				roots: [
 					instrument,
 					...collectStudyRoots([
+						'@orkestrel/agent',
+						'@orkestrel/console',
+						'@orkestrel/emitter',
+						'@orkestrel/ndjson',
 						'@orkestrel/ollama',
+						'@orkestrel/process',
 						'@orkestrel/abort',
 						'@orkestrel/timeout',
 						'@orkestrel/tool',

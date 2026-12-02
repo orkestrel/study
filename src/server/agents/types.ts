@@ -28,17 +28,37 @@ export interface StudyAgentStamp {
 /** Joins each message of a measured request to its origin, one JSON entry per message in order. */
 export type StudyAgentOriginHandler = (messages: readonly Message[]) => JSONValue
 
+/** Names the lightweight trace milestone emitted immediately on record or append. */
+export type StudyAgentTraceMilestone =
+	| {
+			readonly event: 'record'
+			readonly goal: string | undefined
+			readonly dispatch: number
+			readonly estimate: number
+			readonly projected: number | undefined
+	  }
+	| {
+			readonly event: 'append'
+			readonly goal: string | undefined
+			readonly name: string
+	  }
+
+/** Receives lightweight trace milestones synchronously without altering flush custody timing. */
+export type StudyAgentTraceObserver = (milestone: StudyAgentTraceMilestone) => void
+
 /**
  * Holds the trace's measuring runtime and consumer origin join.
  * @remarks
  * `runtime` measures requests. `observe`: if `true`, the trace retains measurement rows; if
  * `false`, it retains none, while domain rows still follow an active goal. `origins` supplies the
- * consumer's origin annotation for a measured request's messages.
+ * consumer's origin annotation for a measured request's messages. `observer` receives lightweight
+ * milestones immediately on `record` and `append` without altering `flush` timing.
  */
 export interface StudyAgentTraceOptions {
 	readonly runtime: StudyAgentRuntime
 	readonly observe: boolean
 	readonly origins: StudyAgentOriginHandler
+	readonly observer?: StudyAgentTraceObserver
 }
 
 /**

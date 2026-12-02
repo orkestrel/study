@@ -91,7 +91,7 @@ export class StudyRequest implements StudyTicketInterface {
 							stop: admitted,
 						}
 					: undefined
-		this.#complete(usage)
+		this.#complete(usage, failure)
 		if (failure !== undefined) {
 			this.#options.control.fail(failure)
 			throw failureToStudyError(failure)
@@ -104,21 +104,30 @@ export class StudyRequest implements StudyTicketInterface {
 	 */
 	fail(failure: StudyFailure): void {
 		this.#checkSettlement()
-		this.#complete({
-			role: this.#options.charge.role,
-			calls: 1,
-			tokens: undefined,
-			bytes: undefined,
-			duration: Math.ceil(performance.now() - this.#started),
-		})
-		this.#options.control.fail({ ...failure, role: failure.role ?? this.#options.charge.role })
+		const attributed: StudyFailure = {
+			...failure,
+			role: failure.role ?? this.#options.charge.role,
+		}
+		this.#complete(
+			{
+				role: this.#options.charge.role,
+				calls: 1,
+				tokens: undefined,
+				bytes: undefined,
+				duration: Math.ceil(performance.now() - this.#started),
+			},
+			attributed,
+		)
+		this.#options.control.fail(attributed)
 	}
 
-	#complete(usage: StudyUsage): void {
+	#complete(usage: StudyUsage, failure: StudyFailure | undefined): void {
 		this.#settled = true
 		this.#listeners.abort()
 		this.#timeout.clear()
-		this.#options.settle(Object.freeze({ ...usage }))
+		const frozen = Object.freeze({ ...usage })
+		if (failure === undefined) this.#options.settle(frozen)
+		else this.#options.settle(frozen, failure)
 	}
 
 	#checkSettlement(): void {

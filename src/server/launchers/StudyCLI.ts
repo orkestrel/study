@@ -78,7 +78,7 @@ export class StudyCLI {
 					arguments_.slice(1),
 					controller.signal,
 				)
-				process.stdout.write(`${JSON.stringify(result)}\n`)
+				if (result !== undefined) process.stdout.write(`${JSON.stringify(result)}\n`)
 				return controller.signal.aborted
 					? 130
 					: isRecord(result) && result.status === 'operational-failure'
