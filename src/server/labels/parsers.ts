@@ -1,6 +1,6 @@
 import type { StudyLabelLane, StudyLabelOrigin, StudyLabelPool } from './types.js'
 import { canonicalStringify } from '@orkestrel/contract'
-import { parseStudyContract } from '@src/core'
+import { indexStudyFirsts, parseStudyContract } from '@src/core'
 import { studyLabelAnswersContract, studyLabelPoolContract } from './contracts.js'
 
 /**
@@ -43,8 +43,9 @@ export function parseStudyLabelPool(value: unknown): StudyLabelPool {
 			const pairs = map.links.map((link) =>
 				canonicalStringify([link.packet, link.trial, link.criterion]),
 			)
+			const firsts = indexStudyFirsts(pairs)
 			return pairs.flatMap((pair, index) =>
-				pairs.indexOf(pair) === index ? [] : [`map.links.${String(index)}: repeats its pair`],
+				firsts.get(pair) === index ? [] : [`map.links.${String(index)}: repeats its pair`],
 			)
 		},
 	})

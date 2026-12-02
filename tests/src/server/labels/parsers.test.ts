@@ -86,4 +86,21 @@ describe('parseStudyLabelPool', () => {
 			/map\.links\.0\.row: missing; expected integer/,
 		)
 	})
+
+	it('names each later repeat of a packet, trial, and criterion pair when the repeats sit first, in the middle, and last', () => {
+		const map = buildStudyLabelMap(['work', 'work', 'work', 'work', 'work', 'work'])
+		const trials = ['first', 'second', 'first', 'third', 'second', 'third']
+		const links = map.links.map((link, index) => ({
+			...link,
+			trial: trials[index] ?? '',
+			criterion: 'recall',
+		}))
+		expect(() => parseStudyLabelPool({ requests: [], map: { ...map, links } })).toThrow(
+			expect.objectContaining({
+				code: 'EVIDENCE',
+				message:
+					'Invalid study label pool: map.links.2: repeats its pair; map.links.4: repeats its pair; map.links.5: repeats its pair',
+			}),
+		)
+	})
 })

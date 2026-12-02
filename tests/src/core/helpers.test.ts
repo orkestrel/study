@@ -1,3 +1,4 @@
+import type { StudyLabelSheet } from '../../../src/core/types.js'
 import { createRecorder, requireValue } from '@orkestrel/test'
 import { studyStopToJSON } from '../../../src/core/helpers.js'
 import {
@@ -16,9 +17,11 @@ import {
 	filterStudyCriteria,
 	filterStudyGoals,
 	filterStudySchedule,
+	indexStudyFirsts,
 	matchesStudyKeys,
 	normalizeStudyProfile,
 	omitStudyAbsent,
+	scanStudyLabelSheetFaults,
 	validateStudyInputs,
 } from '../../../src/core/helpers.js'
 import { StudyError } from '../../../src/core/errors.js'
@@ -26,6 +29,7 @@ import {
 	STUDY_UNQUALIFIED_PURPOSES,
 	buildStudyDefinition,
 	buildStudyDaemonProvider,
+	buildStudyHole,
 	buildStudyAssessment,
 	buildStudyJudgment,
 	buildStudyManifest,
@@ -590,5 +594,95 @@ describe('computeStudyQuantile', () => {
 			expect(() => computeStudyQuantile(values, 0.5)).toThrow(
 				expect.objectContaining({ code: 'CONFIG', message: expect.stringContaining('values') }),
 			)
+	})
+})
+
+describe('indexStudyFirsts', () => {
+	it('maps each value to its lowest index when the repeats sit first, in the middle, and last', () => {
+		const firsts = indexStudyFirsts(['saved', 'read', 'write', 'read', 'saved', 'write'])
+		expect(firsts.size).toBe(3)
+		expect(firsts.get('saved')).toBe(0)
+		expect(firsts.get('read')).toBe(1)
+		expect(firsts.get('write')).toBe(2)
+		expect(indexStudyFirsts(['saved', 'read', 'read']).get('read')).toBe(1)
+	})
+
+	it('gives a leading, middle, or trailing hole no index', () => {
+		const leading = indexStudyFirsts(buildStudyHole(['saved', 'saved', 'read'], 0))
+		expect([leading.get('saved'), leading.get('read'), leading.has(undefined)]).toEqual([
+			1,
+			2,
+			false,
+		])
+		const middle = indexStudyFirsts(buildStudyHole(['saved', 'read', 'read', 'saved'], 1))
+		expect([middle.get('saved'), middle.get('read'), middle.has(undefined)]).toEqual([0, 2, false])
+		const trailing = indexStudyFirsts(buildStudyHole(['saved', 'saved', 'read'], 2))
+		expect([trailing.size, trailing.get('saved'), trailing.has(undefined)]).toEqual([1, 0, false])
+	})
+
+	it('keeps an undefined value and an inherited name as data', () => {
+		const firsts = indexStudyFirsts([undefined, '__proto__', undefined, 'constructor', '__proto__'])
+		expect([
+			firsts.size,
+			firsts.get(undefined),
+			firsts.get('__proto__'),
+			firsts.get('constructor'),
+		]).toEqual([3, 0, 1, 3])
+		expect(firsts.get('toString')).toBeUndefined()
+	})
+
+	it('agrees with indexOf at every index of a sparse list, each hole and the end included', () => {
+		const lists = [
+			buildStudyHole(['saved', 'read', 'saved', 'read'], 0),
+			buildStudyHole(['saved', undefined, 'saved', undefined, 'read'], 2),
+			buildStudyHole(['saved', 'saved', 'read', 'saved'], 3),
+		]
+		for (const list of lists) {
+			const firsts = indexStudyFirsts(list)
+			const indices = Array.from({ length: list.length + 1 }, (_, index) => index)
+			expect(indices.map((index) => firsts.get(list[index]) === index)).toEqual(
+				indices.map((index) => list.indexOf(list[index]) === index),
+			)
+		}
+	})
+})
+
+describe('scanStudyLabelSheetFaults', () => {
+	it('names each later repeat of a trial and criterion pair when the repeats sit first, in the middle, and last', () => {
+		const trials = ['first', 'second', 'first', 'third', 'second', 'third']
+		const labels: StudyLabelSheet = {
+			packet: 'a'.repeat(64),
+			labeler: 'first',
+			version: '1',
+			created: '2026-11-02T00:00:00.000Z',
+			usage: [],
+			judgments: trials.map((trial) => buildStudyJudgment(trial)),
+		}
+		expect(scanStudyLabelSheetFaults(labels)).toEqual([
+			'judgments.2: repeats its trial and criterion',
+			'judgments.4: repeats its trial and criterion',
+			'judgments.5: repeats its trial and criterion',
+		])
+	})
+
+	it('passes over a leading, middle, or trailing hole and names only the later repeats around it', () => {
+		const sheets = [
+			[buildStudyHole(['first', 'first', 'second', 'first'], 0), ['judgments.3']],
+			[buildStudyHole(['first', 'second', 'first', 'second'], 1), ['judgments.2']],
+			[buildStudyHole(['first', 'first', 'second'], 2), ['judgments.1']],
+		] as const
+		for (const [trials, paths] of sheets) {
+			const labels: StudyLabelSheet = {
+				packet: 'a'.repeat(64),
+				labeler: 'first',
+				version: '1',
+				created: '2026-11-02T00:00:00.000Z',
+				usage: [],
+				judgments: trials.map((trial) => buildStudyJudgment(trial)),
+			}
+			expect(scanStudyLabelSheetFaults(labels)).toEqual(
+				paths.map((path) => `${path}: repeats its trial and criterion`),
+			)
+		}
 	})
 })

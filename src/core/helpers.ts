@@ -88,6 +88,28 @@ export function scanStudyRubricFaults(rubric: StudyRubric): readonly string[] {
 }
 
 /**
+ * Maps each value a list holds to the lowest index that holds it, as `indexOf` finds it.
+ * @param values - The list, whose holes hold no index
+ * @returns Each distinct value with the index of its first present entry
+ * @example
+ * ```ts
+ * indexStudyFirsts(['saved', 'read', 'saved']).get('saved') // 0
+ * ```
+ */
+export function indexStudyFirsts(
+	values: ReadonlyArray<string | undefined>,
+): ReadonlyMap<string | undefined, number> {
+	// `flatMap` skips a hole, and the reversal leaves each value's lowest index as the Map's last write.
+	return new Map(
+		values
+			.flatMap((value, index): ReadonlyArray<readonly [string | undefined, number]> => [
+				[value, index],
+			])
+			.toReversed(),
+	)
+}
+
+/**
  * Lists what a labels file's shape cannot express: a real instant, one judgment per pair, and each judgment's own faults.
  * @param labels - Labels their contract accepted
  * @returns One line per fault, each naming its path
@@ -101,10 +123,11 @@ export function scanStudyLabelSheetFaults(labels: StudyLabelSheet): readonly str
 	const pairs = labels.judgments.map((judgment) =>
 		canonicalStringify([judgment.trial, judgment.criterion]),
 	)
+	const firsts = indexStudyFirsts(pairs)
 	return [
 		...(isStudyTimestamp(labels.created) ? [] : ['created: names no real instant']),
 		...labels.judgments.flatMap((judgment, index) => [
-			...(pairs.indexOf(pairs[index]) === index
+			...(firsts.get(pairs[index]) === index
 				? []
 				: [`judgments.${String(index)}: repeats its trial and criterion`]),
 			...scanStudyJudgmentFaults(judgment, `judgments.${String(index)}`),
