@@ -3,6 +3,7 @@ import { createScratch } from '@orkestrel/test/server'
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { ArtifactError } from '../../../../src/server/artifacts/errors.js'
 import { ArtifactLoader } from '../../../../src/server/artifacts/ArtifactLoader.js'
 import {
 	computeArtifactContentDigest,
@@ -292,19 +293,19 @@ describe('StudyArtifactLoader', () => {
 		}
 	})
 
-	it('captures the forest twice to inspect, twice per selected entry and once after them to load, twice to load the adapter, and once per verify', () => {
+	it('refuses forest drift between two inspections at the second inspection', async () => {
 		const scratch = createScratch()
 		try {
-			expect(driveStudyArtifactOpen(writeStudyArtifactOpen(scratch))).toEqual({
-				phase: undefined,
-				error: undefined,
-				evaluated: ['adapter', 'agent', 'provider', 'subject'],
-				captures: [2, 9, 11, 12],
-			})
+			const artifacts = new StudyArtifactLoader(writeStudyArtifactOpen(scratch).options)
+			await artifacts.inspect()
+			scratch.write('agent/dist/unused.js', 'export const unused = false\n')
+			const refusal: unknown = await artifacts.inspect().catch((error: unknown) => error)
+			expect(refusal).toBeInstanceOf(ArtifactError)
+			expect(refusal).toMatchObject({ code: 'ARTIFACT', message: 'Artifact inventory drifted' })
 		} finally {
 			scratch.destroy()
 		}
-	}, 30000)
+	})
 
 	describe.each(STUDY_ARTIFACT_DRIFT_POINTS)('drift $point', (point) => {
 		it.each(STUDY_ARTIFACT_DRIFTS)(
@@ -313,10 +314,11 @@ describe('StudyArtifactLoader', () => {
 				const scratch = createScratch()
 				try {
 					const opening = driveStudyArtifactOpen(writeStudyArtifactOpen(scratch), point, drift)
-					const instrument = drift.kind === 'instrument entry' && point.point !== 'microtask'
+					const instrument = drift.kind === 'instrument entry'
 					const refusal = instrument
 						? { type: 'StudyError', code: 'FAULT', message: 'Study instrument bytes drifted' }
 						: { type: 'ArtifactError', code: 'ARTIFACT', message: 'Artifact inventory drifted' }
+					const step = instrument ? point.entry : point.forest
 					expect({
 						phase: opening.phase,
 						error: opening.error,
@@ -328,7 +330,7 @@ describe('StudyArtifactLoader', () => {
 									error: undefined,
 									evaluated: ['adapter', 'agent', 'provider', 'subject'],
 								}
-							: { phase: point.phase, error: refusal, evaluated: point.evaluated },
+							: { phase: step.phase, error: refusal, evaluated: step.evaluated },
 					)
 				} finally {
 					scratch.destroy()

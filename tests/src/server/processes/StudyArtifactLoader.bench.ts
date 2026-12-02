@@ -10,15 +10,7 @@ import {
 	writeStudyBenchConsumer,
 } from '../../../setupServer.js'
 
-// The capture count behind `StudyArtifactLoader` without a closure: one `ArtifactLoader` serves
-// the entries and the instrument inventory, and `load` and `adapter` recheck only the instrument
-// entry before `ArtifactLoader.load` verifies the forest itself, so an opening captures the forest
-// 5 + 2E times instead of 14 + 2E for E selected entries. The interleaved reading on 2026-12-02
-// against the 219f857 build, 20 rounds at overhead-workers-bare (8 trials, no requests), read
-// 1131.7 ms per trial on the base and 847.5 ms on the candidate, -25.11% against a 5.26% bar set
-// from identical sides (-0.13%, spread 2.63%); native-real-t6 read 1657.9 against 1351.6 ms per
-// trial, -18.48% against a 9.12% bar. No gate collects this file; build first, then run
-// it with `npm run test:bench -- tests/src/server/processes/StudyArtifactLoader.bench.ts`.
+// No gate collects this file; build first, then run it through `npm run test:bench`.
 
 it.for(STUDY_BENCH_POPULATIONS)(
 	'reads the per-trial wall of a native execution at $name',

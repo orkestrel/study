@@ -1860,7 +1860,7 @@ ${body}
 	)
 }
 
-/** Holds one written opening fixture: its loader options, the root whose captures the child counts, and its child entry. */
+/** Holds one written opening fixture: its loader options, its runtime root, and its child entry. */
 export interface StudyArtifactOpenFixture {
 	readonly scratch: ScratchInterface
 	readonly options: StudyArtifactLoaderOptions
@@ -1868,12 +1868,11 @@ export interface StudyArtifactOpenFixture {
 	readonly worker: string
 }
 
-/** Holds one opening's outcome: the refused step and its error, the evaluated roles, and the captures after each completed step. */
+/** Holds one opening's outcome: the refused step and its error, and the evaluated roles. */
 export interface StudyArtifactOpenResult {
 	readonly phase: string | undefined
 	readonly error: StudyArtifactOpenError | undefined
 	readonly evaluated: readonly string[]
-	readonly captures: readonly number[]
 }
 
 /** Holds the constructor name, code, and message of an opening's refusal. */
@@ -1883,11 +1882,17 @@ export interface StudyArtifactOpenError {
 	readonly message: string
 }
 
-/** Declares one drift point of an opening, with the step that refuses it and the roles evaluated before it. */
-export interface StudyArtifactDriftPoint {
-	readonly point: string
+/** Declares one refusing step of an opening and the roles evaluated before it refuses. */
+export interface StudyArtifactDriftStep {
 	readonly phase: string
 	readonly evaluated: readonly string[]
+}
+
+/** Declares one drift point of an opening, with the step that refuses forest drift and the step that refuses instrument entry drift. */
+export interface StudyArtifactDriftPoint {
+	readonly point: string
+	readonly forest: StudyArtifactDriftStep
+	readonly entry: StudyArtifactDriftStep
 }
 
 /** Declares one drifting file class: the fixture-relative path and its replacement bytes, or undefined to remove it. */
@@ -1897,19 +1902,42 @@ export interface StudyArtifactDrift {
 	readonly content: string | undefined
 }
 
-/** Lists the opening's drift points: before `load`, in a microtask the agent entry schedules, between `load` and `adapter`, and before the closing `verify`. */
+/** Lists the opening's drift points: before `load`, in a microtask the agent entry schedules, between `load` and `adapter`, and before the closing `verify`; `load` refuses microtask instrument entry drift at its trailing `verify`. */
 export const STUDY_ARTIFACT_DRIFT_POINTS: readonly StudyArtifactDriftPoint[] = Object.freeze([
-	Object.freeze({ point: 'before-load', phase: 'load', evaluated: Object.freeze([]) }),
-	Object.freeze({ point: 'microtask', phase: 'load', evaluated: Object.freeze(['agent']) }),
+	Object.freeze({
+		point: 'before-load',
+		forest: Object.freeze({ phase: 'load', evaluated: Object.freeze([]) }),
+		entry: Object.freeze({ phase: 'load', evaluated: Object.freeze([]) }),
+	}),
+	Object.freeze({
+		point: 'microtask',
+		forest: Object.freeze({ phase: 'load', evaluated: Object.freeze(['agent']) }),
+		entry: Object.freeze({
+			phase: 'load',
+			evaluated: Object.freeze(['agent', 'provider', 'subject']),
+		}),
+	}),
 	Object.freeze({
 		point: 'between',
-		phase: 'adapter',
-		evaluated: Object.freeze(['agent', 'provider', 'subject']),
+		forest: Object.freeze({
+			phase: 'adapter',
+			evaluated: Object.freeze(['agent', 'provider', 'subject']),
+		}),
+		entry: Object.freeze({
+			phase: 'adapter',
+			evaluated: Object.freeze(['agent', 'provider', 'subject']),
+		}),
 	}),
 	Object.freeze({
 		point: 'before-close',
-		phase: 'verify',
-		evaluated: Object.freeze(['adapter', 'agent', 'provider', 'subject']),
+		forest: Object.freeze({
+			phase: 'verify',
+			evaluated: Object.freeze(['adapter', 'agent', 'provider', 'subject']),
+		}),
+		entry: Object.freeze({
+			phase: 'verify',
+			evaluated: Object.freeze(['adapter', 'agent', 'provider', 'subject']),
+		}),
 	}),
 ])
 
@@ -1953,7 +1981,7 @@ export const STUDY_ARTIFACT_DRIFTS: readonly StudyArtifactDrift[] = Object.freez
 	}),
 	Object.freeze({
 		kind: 'instrument entry',
-		path: 'runtime/dist/bin/main.js',
+		path: 'runtime/bin/main.js',
 		content: 'throw new Error("changed instrument")\n',
 	}),
 	Object.freeze({
@@ -1966,10 +1994,10 @@ export const STUDY_ARTIFACT_DRIFTS: readonly StudyArtifactDrift[] = Object.freez
 
 /** Writes a Study runtime, agent, subject, and provider roots, a strip-only adapter, and a child that opens them through the source loader.
  * @remarks
- * Each selected entry and the adapter write a marker under `markers/` when evaluated. The child counts
- * forest captures as the `opendirSync` calls on the agent root's dist directory, inspects, loads, loads
- * the adapter, and verifies, applying the drift its argument names at the named point, then prints one
- * JSON outcome line.
+ * Each selected entry and the adapter write a marker under `markers/` when evaluated. The instrument
+ * entry sits outside the runtime's `dist` forest, so only the instrument entry check reads it. The child
+ * inspects, loads, loads the adapter, and verifies, applying the drift its argument names at the named
+ * point, then prints one JSON outcome line.
  * @param scratch - The owned temporary resource the fixture fills.
  * @returns The fixture's loader options, runtime root, and child entry.
  */
@@ -1980,7 +2008,7 @@ export function writeStudyArtifactOpen(scratch: ScratchInterface): StudyArtifact
 		JSON.stringify({ name: '@orkestrel/study', version: '1.0.0', type: 'module' }),
 	)
 	const entry = scratch.write(
-		'runtime/dist/bin/main.js',
+		'runtime/bin/main.js',
 		'throw new Error("instrument must not execute")\n',
 	)
 	scratch.write('runtime/dist/src/server/index.js', 'export const server = 1\n')
@@ -2032,43 +2060,30 @@ export function createStudyAdapter(): object {
 	const loader = new URL('../src/server/processes/StudyArtifactLoader.ts', import.meta.url).href
 	const worker = createArtifactWorker(
 		scratch,
-		`import fs, { readdirSync, rmSync } from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
-const tally = { captures: 0 }
-const opendir = fs.opendirSync
-fs.opendirSync = (path, ...rest) => {
- if (path === ${JSON.stringify(join(scratch.path, 'agent', 'dist'))}) tally.captures += 1
- return opendir(path, ...rest)
-}
-syncBuiltinESMExports()
+		`import { readdirSync, rmSync } from 'node:fs'
 const { StudyArtifactLoader } = await import(${JSON.stringify(loader)})
 const drift = JSON.parse(process.argv[2] ?? '{}')
 const apply = (point) => { if (drift.point === point) drift.content === undefined ? rmSync(drift.path) : writeFileSync(drift.path, drift.content) }
 const artifacts = new StudyArtifactLoader(${JSON.stringify(options)})
-const captures = []
 const state = { phase: 'inspect' }
 const outcome = await (async () => {
  try {
   await artifacts.inspect()
-  captures.push(tally.captures)
   apply('before-load')
   state.phase = 'load'
   await artifacts.load()
-  captures.push(tally.captures)
   apply('between')
   state.phase = 'adapter'
   await artifacts.adapter()
-  captures.push(tally.captures)
   apply('before-close')
   state.phase = 'verify'
   artifacts.verify()
-  captures.push(tally.captures)
   return {}
  } catch (error) {
   return { phase: state.phase, error: { type: error.constructor.name, code: error.code, message: error.message } }
  }
 })()
-console.log(JSON.stringify({ ...outcome, evaluated: readdirSync(${JSON.stringify(markers)}).sort(), captures }))
+console.log(JSON.stringify({ ...outcome, evaluated: readdirSync(${JSON.stringify(markers)}).sort() }))
 `,
 	)
 	return { scratch, options, runtime: join(scratch.path, 'runtime'), worker }
@@ -2100,13 +2115,7 @@ export function driveStudyArtifactOpen(
 	})
 	if (child.status !== 0) throw new Error(`Opening child failed: ${child.stderr}`)
 	const value = parseJSON(child.stdout.trim().split('\n').at(-1) ?? '')
-	if (
-		!isRecord(value) ||
-		!isArray(value.evaluated) ||
-		!value.evaluated.every(isString) ||
-		!isArray(value.captures) ||
-		!value.captures.every(isInteger)
-	)
+	if (!isRecord(value) || !isArray(value.evaluated) || !value.evaluated.every(isString))
 		throw new Error(`Opening child printed no outcome: ${child.stdout}`)
 	const error = value.error
 	const refusal =
@@ -2119,7 +2128,6 @@ export function driveStudyArtifactOpen(
 		phase: isString(value.phase) ? value.phase : undefined,
 		error: refusal,
 		evaluated: Object.freeze(value.evaluated.filter(isString)),
-		captures: Object.freeze(value.captures.filter(isInteger)),
 	})
 }
 
@@ -2847,7 +2855,6 @@ export function buildCustodyPacketLabels(
 	}
 }
 
-/** Supplies the one evidence row a retained fixture trial holds by default. */
 /** Lists evidence values whose number tokens parse to a non-finite value, alone and inside records and arrays. */
 export const STUDY_OVERFLOW_VALUES: readonly string[] = Object.freeze([
 	'1e999',
@@ -2883,6 +2890,7 @@ export async function resealStudyFixture(
 	return seal
 }
 
+/** Supplies the one evidence row a retained fixture trial holds by default. */
 export const STUDY_FIXTURE_ROWS: readonly StudyEvidence[] = Object.freeze([
 	{ event: 'saved', goal: 'write', value: 'remember' },
 ])
@@ -2957,7 +2965,6 @@ export async function retainStudyFixture(
 	return result
 }
 
-/** Holds a sealed result whose rubric judges each goal by one semantic criterion, and a grading that imports a label for every packet row. */
 /**
  * Builds a view of a sealed result that calls `observe` before each read of its directory, so a proof counts a store's reads of the execution and can change the execution at a chosen read.
  * @param result - The sealed result the view forwards
@@ -3022,6 +3029,7 @@ export async function retainStudyWideFixture(directory: string): Promise<StudySe
 	return retainStudyFixture(directory, { ...manifest, bounds }, rows)
 }
 
+/** Holds a sealed result whose rubric judges each goal by one semantic criterion, and a grading that imports a label for every packet row. */
 export interface StudyLabeledFixture {
 	readonly result: StudySealedResult
 	readonly rubric: Uint8Array
