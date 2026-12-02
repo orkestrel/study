@@ -2481,6 +2481,70 @@ export async function retainStudyFixture(
 }
 
 /** Holds a sealed result whose rubric judges each goal by one semantic criterion, and a grading that imports a label for every packet row. */
+/**
+ * Builds a view of a sealed result that calls `observe` before each read of its directory, so a proof counts a store's reads of the execution and can change the execution at a chosen read.
+ * @param result - The sealed result the view forwards
+ * @param observe - Called before each read of the view's `directory`
+ * @returns The view, equal to the result in every other member
+ */
+export function buildStudyObservedResult(
+	result: StudySealedResult,
+	observe: () => void,
+): StudySealedResult {
+	return {
+		...result,
+		get directory() {
+			observe()
+			return result.directory
+		},
+	}
+}
+
+/**
+ * Appends a fabricated row to the first trial's evidence while any grading version under the result holds its `grading.json`, so the change lands only after a write publishes.
+ * @param result - The sealed result whose execution changes
+ */
+export function changeStudyPublishedResult(result: StudySealedResult): void {
+	const root = join(result.directory, 'grades')
+	const [trial] = result.manifest.schedule
+	if (
+		trial !== undefined &&
+		existsSync(root) &&
+		readdirSync(root).some((name) => existsSync(join(root, name, 'grading.json')))
+	)
+		appendFileSync(
+			join(result.directory, 'execution', 'trials', trial.id, 'evidence.jsonl'),
+			'{"event":"saved","goal":"write","value":"saved:fabricated"}\n',
+		)
+}
+
+/**
+ * Retains a sealed result whose trials each hold checkpoint-sized nested rows, the load a verification of a realistic result reads.
+ * @param directory - The nonexistent result directory inside an owned scratch resource
+ * @returns The independently verified sealed execution
+ */
+export async function retainStudyWideFixture(directory: string): Promise<StudySealedResult> {
+	const manifest = buildCompactCustodyManifest()
+	const bounds = {
+		request: manifest.bounds.request,
+		goal: { ...manifest.bounds.goal, bytes: 16777216 },
+		trial: { ...manifest.bounds.trial, bytes: 16777216 },
+		series: { ...manifest.bounds.series, bytes: 67108864 },
+	}
+	const rows = Array.from({ length: 64 }, (_, goal): StudyEvidence => ({
+		event: 'saved',
+		goal: 'write',
+		value: {
+			goal,
+			checkpoint: Array.from({ length: 256 }, (__, step) => ({
+				step,
+				text: 'remember the recorded fact '.repeat(4),
+			})),
+		},
+	}))
+	return retainStudyFixture(directory, { ...manifest, bounds }, rows)
+}
+
 export interface StudyLabeledFixture {
 	readonly result: StudySealedResult
 	readonly rubric: Uint8Array

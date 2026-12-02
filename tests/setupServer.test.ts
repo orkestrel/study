@@ -97,6 +97,9 @@ import {
 	measureStudyLabeledWrite,
 	retainStudyFixture,
 	retainStudyLabeledFixture,
+	retainStudyWideFixture,
+	buildStudyObservedResult,
+	changeStudyPublishedResult,
 	spawnStudyScript,
 	writeStudyAgent,
 	writeStudyTaskAdapter,
@@ -931,6 +934,44 @@ describe('study server fixtures', () => {
 			scratch.destroy()
 		}
 	})
+	it('observes each read of a result directory and changes the execution only after a version is published', async () => {
+		const scratch = createScratch()
+		try {
+			const result = await retainStudyFixture(join(scratch.path, 'result'))
+			const reads = createRecorder<[]>()
+			const view = buildStudyObservedResult(result, reads.handler)
+			expect(reads.count).toBe(0)
+			expect(view.directory).toBe(result.directory)
+			expect(view.seal).toEqual(result.seal)
+			expect(reads.count).toBe(1)
+			const trial = requireValue(result.manifest.schedule[0])
+			const evidence = join(result.directory, 'execution', 'trials', trial.id, 'evidence.jsonl')
+			const before = readFileSync(evidence, 'utf8')
+			changeStudyPublishedResult(result)
+			expect(readFileSync(evidence, 'utf8')).toBe(before)
+			mkdirSync(join(result.directory, 'grades', 'version'), { recursive: true })
+			changeStudyPublishedResult(result)
+			expect(readFileSync(evidence, 'utf8')).toBe(before)
+			writeFileSync(join(result.directory, 'grades', 'version', 'grading.json'), '{}')
+			changeStudyPublishedResult(result)
+			expect(readFileSync(evidence, 'utf8')).toBe(
+				`${before}{"event":"saved","goal":"write","value":"saved:fabricated"}\n`,
+			)
+		} finally {
+			scratch.destroy()
+		}
+	})
+	it('retains a sealed wide result whose trials each hold checkpoint-sized rows', async () => {
+		const scratch = createScratch()
+		try {
+			const result = await retainStudyWideFixture(join(scratch.path, 'result'))
+			const evidence = result.seal.files.filter((file) => file.path.endsWith('evidence.jsonl'))
+			expect(evidence).toHaveLength(result.manifest.schedule.length)
+			expect(evidence.every((file) => file.bytes > 1048576)).toBe(true)
+		} finally {
+			scratch.destroy()
+		}
+	}, 60000)
 	it('resolves installed packages to canonical roots and entries with their declared dependency closure', () => {
 		const root = resolveStudyPackage(resolve('.'), '@orkestrel/mcp')
 		const manifest = parseJSON(readFileSync(join(root, 'package.json'), 'utf8'))

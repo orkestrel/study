@@ -1,5 +1,5 @@
 import type { StudyJudgment } from '../../../../src/core/types.js'
-import { requireValue } from '@orkestrel/test'
+import { createRecorder, requireValue } from '@orkestrel/test'
 import { createScratch } from '@orkestrel/test/server'
 import { appendFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -9,6 +9,8 @@ import {
 	buildCustodyAssessment,
 	buildCustodyLabels,
 	buildCustodyPacketLabels,
+	buildStudyObservedResult,
+	changeStudyPublishedResult,
 	measureStudyLabeledWrite,
 	retainStudyFixture,
 	retainStudyLabeledFixture,
@@ -252,6 +254,52 @@ describe('StudyGradingStore', () => {
 				code: 'CUSTODY',
 			})
 			expect(scratch.names('result/grades')).toEqual([id])
+		} finally {
+			scratch.destroy()
+		}
+	}, 20000)
+
+	it('verifies the execution twice per write and twice per read', async () => {
+		const scratch = createScratch()
+		try {
+			const retained = await retainStudyFixture(
+				join(scratch.path, 'result'),
+				buildCompactCustodyManifest(),
+			)
+			const reads = createRecorder<[]>()
+			const rubric = buildStudyRubric()
+			const grades = new StudyAssessmentStore({
+				result: buildStudyObservedResult(retained, reads.handler),
+				rubric: encodeStudyJSON(rubric),
+			})
+			// Each verification reads the result directory once, and a write and a read each join one path from it.
+			const id = await grades.write(buildCustodyAssessment(retained, rubric))
+			expect(reads.count).toBe(4)
+			reads.clear()
+			await grades.read(id)
+			expect(reads.count).toBe(3)
+		} finally {
+			scratch.destroy()
+		}
+	}, 20000)
+
+	it('refuses a write whose execution changes after it publishes, and keeps the published version', async () => {
+		const scratch = createScratch()
+		try {
+			const retained = await retainStudyFixture(
+				join(scratch.path, 'result'),
+				buildCompactCustodyManifest(),
+			)
+			const rubric = buildStudyRubric()
+			const grades = new StudyAssessmentStore({
+				result: buildStudyObservedResult(retained, () => changeStudyPublishedResult(retained)),
+				rubric: encodeStudyJSON(rubric),
+			})
+			await expect(grades.write(buildCustodyAssessment(retained, rubric))).rejects.toMatchObject({
+				code: 'CUSTODY',
+				message: 'Execution seal does not match the complete byte inventory',
+			})
+			expect(scratch.names('result/grades')).toHaveLength(1)
 		} finally {
 			scratch.destroy()
 		}

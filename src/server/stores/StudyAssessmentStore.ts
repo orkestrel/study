@@ -151,6 +151,11 @@ export class StudyAssessmentStore {
 	async read(id: string): Promise<StudyAssessment | undefined> {
 		if (!isStudyDigest(id)) throw new StudyError('EVIDENCE', 'Invalid grading identity')
 		await this.#verifyResult()
+		return this.#read(id)
+	}
+
+	// Reads a version after a check of the execution its caller ran, and checks the execution again after reading it.
+	async #read(id: string): Promise<StudyAssessment | undefined> {
 		const directory = join(this.#result.directory, 'grades', id)
 		try {
 			await lstat(directory)
@@ -236,7 +241,7 @@ export class StudyAssessmentStore {
 			await mkdir(directory)
 		} catch (error) {
 			if (!matchesSystemError(error, 'EEXIST')) throw error
-			const copy = await this.read(id)
+			const copy = await this.#read(id)
 			if (
 				copy === undefined ||
 				canonicalStringify(copy) !== canonicalStringify(assessment) ||
@@ -261,7 +266,7 @@ export class StudyAssessmentStore {
 		if (this.#labelsBytes !== undefined && this.#labelsDigest !== undefined)
 			await writeStudyBytes(join(directory, `${this.#labelsDigest}.labels.json`), this.#labelsBytes)
 		await writeStudyBytes(join(directory, 'grading.json'), bytes)
-		await this.read(id)
+		await this.#read(id)
 		return id
 	}
 
