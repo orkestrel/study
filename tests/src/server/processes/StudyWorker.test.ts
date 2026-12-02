@@ -2,6 +2,7 @@ import { createStudyScratch } from '../../../setupServer.js'
 import { isRunning } from '@orkestrel/test/server'
 import { requireValue } from '@orkestrel/test'
 import { parseJSON } from '@orkestrel/contract'
+import { appendFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -222,6 +223,98 @@ describe('StudyWorker', () => {
 			scratch.destroy()
 		}
 	}, 60000)
+
+	it.each(['prefix', 'keyed'])(
+		'rechecks a %s replay source that changed after its parent read it, before opening its sidecar',
+		async (mode) => {
+			const scratch = createStudyConsumer()
+			try {
+				const entry = await buildStudyCLI(scratch)
+				const retained = await retainStudyExchangeFixture(
+					join(scratch.path, 'ancestor'),
+					'complete',
+					true,
+					true,
+					true,
+				)
+				await retained.store.seal()
+				const result = await readStudyResult(retained.directory)
+				if (result.status !== 'sealed') throw new Error('Missing sealed replay source')
+				const trial = requireValue(result.manifest.schedule[0])
+				const history = await readStudyExchanges(result, trial.id)
+				const options = buildStudyRecordedSessionOptions(
+					scratch,
+					entry,
+					new AbortController().signal,
+				)
+				const profile = {
+					...options.profile,
+					settings: { metadata: { ...history.declaration.metadata } },
+				}
+				const scenario = requireValue(
+					result.manifest.scenarios.find((candidate) => candidate.id === trial.scenario),
+				)
+				const keyed = { result: retained.directory, roles: ['judge'], offline: false } as const
+				const declaration =
+					mode === 'prefix'
+						? buildStudyExchangeDeclaration(profile, trial, scenario, false, {
+								result: result.manifest.id,
+								seal: result.seal.id,
+								identity: result.manifest.identity,
+								file: history.file,
+								prefix: history.completion.count,
+							})
+						: buildStudyExchangeDeclaration(profile, trial, scenario, false, undefined, {
+								result: result.manifest.id,
+								seal: result.seal.id,
+								identity: result.manifest.identity,
+								roles: keyed.roles,
+								offline: keyed.offline,
+							})
+				appendFileSync(
+					join(retained.directory, 'execution', 'trials', trial.id, 'attempt.json'),
+					' ',
+				)
+				const worker = createStudyWorker(entry)
+				try {
+					await expect(
+						worker.channel.request(
+							'open',
+							valueToWire({
+								...options,
+								signal: undefined,
+								trial,
+								profile,
+								identity: result.manifest.identity,
+								exchanges: {
+									[trial.id]: { path: join(scratch.path, 'exchanges.jsonl'), declaration },
+								},
+								...(mode === 'prefix'
+									? {
+											replay: {
+												result: retained.directory,
+												prefix: { [trial.id]: history.completion.count },
+												offline: true,
+											},
+										}
+									: { keyed }),
+							}),
+						),
+					).rejects.toMatchObject({
+						code: 'FAULT',
+						message: 'Execution seal does not match the complete byte inventory',
+					})
+					expect(scratch.has('exchanges.jsonl')).toBe(false)
+				} finally {
+					await worker.close()
+				}
+				expect(isRunning(requireValue(worker.child.pid))).toBe(false)
+			} finally {
+				scratch.destroy()
+			}
+		},
+		60000,
+	)
 
 	it('hands a transported seed to the consumer driver opening and opens fresh without one', async () => {
 		const scratch = createStudyConsumer((consumer) =>

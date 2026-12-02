@@ -1147,6 +1147,44 @@ describe('recording and replay command handoff', () => {
 		}
 	}, 240000)
 
+	it.each(['prefix', 'roles'])(
+		'refuses a %s replay of a source changed outside its sidecars before adapter validation, any worker, or a result',
+		async (mode) => {
+			const fixture = await createStudyReplayFixture()
+			try {
+				const { scratch, command, recorded, result, history } = fixture
+				const trial = requireValue(result.manifest.schedule[0]).id
+				appendFileSync(join(recorded, 'execution', 'trials', trial, 'attempt.json'), ' ')
+				const validations = scratch.read('validations.log')
+				const workers = scratch.read('workers.log')
+				await expect(
+					command.execute(
+						[
+							'execute',
+							'assessment',
+							'--out',
+							join(scratch.path, 'changed'),
+							'--replay',
+							recorded,
+							...(mode === 'prefix'
+								? ['--prefix', JSON.stringify({ [trial]: history.completion.count })]
+								: ['--roles', '["agent","judge","metadata"]']),
+							'--offline',
+							'true',
+						],
+						new AbortController().signal,
+					),
+				).rejects.toMatchObject({ code: 'CUSTODY' })
+				expect(scratch.has('changed')).toBe(false)
+				expect(scratch.read('validations.log')).toBe(validations)
+				expect(scratch.read('workers.log')).toBe(workers)
+			} finally {
+				await fixture.close()
+			}
+		},
+		120000,
+	)
+
 	it('retains a worker wire cut in evidence beside the attempt and the exchange failure', async () => {
 		const scratch = createStudyConsumer()
 		const library = createStudyScratch(resolve('tmp/units'), 'orkestrel-test-')

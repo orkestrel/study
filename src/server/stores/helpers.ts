@@ -1531,6 +1531,41 @@ export async function readStudyTrialExchanges(
 	return rows
 }
 
+/** Reads a sealed trial's exact complete exchange history from a result its caller verified, without verifying the result again.
+ * @param result - The sealed execution a `readStudyResult` call returned.
+ * @param trial - The scheduled trial id.
+ * @returns Complete ordered request and response pairs with the sidecar's sealed file identity and the result's seal.
+ * @throws StudyError - Thrown with `CUSTODY` when the trial holds no sealed sidecar, the sidecar's bytes differ from its sealed digest, or its rows, boundaries, or evidence join are invalid.
+ * @example
+ * ```ts
+ * declare const result: StudySealedResult
+ * const history = await readStudyTrialHistory(result, 'r1-s1-a1')
+ * history.seal === result.seal.id // true
+ * ```
+ */
+export async function readStudyTrialHistory(
+	result: StudySealedResult,
+	trial: string,
+): Promise<StudyExchangeHistory> {
+	const file = result.seal.files.find((entry) => entry.path === `trials/${trial}/exchanges.jsonl`)
+	if (file === undefined)
+		throw new StudyError('CUSTODY', 'Recorded trial is missing its exchange sidecar')
+	const rows = await readStudyTrialExchanges(result.directory, result.manifest, trial, file)
+	const declaration = rows[0]
+	const completion = rows.at(-1)
+	if (declaration?.phase !== 'declaration' || completion?.phase !== 'complete')
+		throw new StudyError('CUSTODY', 'Exchange boundaries are missing')
+	const exchanges: readonly StudyRecordedExchange[] = rows.flatMap((row, index) => {
+		const response = rows[index + 1]
+		return row.phase === 'attempt' && response?.phase === 'response'
+			? [{ attempt: row, response }]
+			: []
+	})
+	const history = { seal: result.seal.id, file, declaration, exchanges, completion }
+	validateStudyExchangeHistory(history)
+	return history
+}
+
 /** Reads a sealed trial's exact complete exchange history after reverifying its entire result.
  * @param result - The sealed execution selected for replay.
  * @param trial - The scheduled trial id.
@@ -1549,21 +1584,5 @@ export async function readStudyExchanges(
 	const verified = await readStudyResult(result.directory)
 	if (verified.status !== 'sealed' || verified.seal.id !== result.seal.id)
 		throw new StudyError('CUSTODY', 'Replay result is unsealed or changed')
-	const file = verified.seal.files.find((entry) => entry.path === `trials/${trial}/exchanges.jsonl`)
-	if (file === undefined)
-		throw new StudyError('CUSTODY', 'Recorded trial is missing its exchange sidecar')
-	const rows = await readStudyTrialExchanges(verified.directory, verified.manifest, trial, file)
-	const declaration = rows[0]
-	const completion = rows.at(-1)
-	if (declaration?.phase !== 'declaration' || completion?.phase !== 'complete')
-		throw new StudyError('CUSTODY', 'Exchange boundaries are missing')
-	const exchanges: readonly StudyRecordedExchange[] = rows.flatMap((row, index) => {
-		const response = rows[index + 1]
-		return row.phase === 'attempt' && response?.phase === 'response'
-			? [{ attempt: row, response }]
-			: []
-	})
-	const history = { seal: verified.seal.id, file, declaration, exchanges, completion }
-	validateStudyExchangeHistory(history)
-	return history
+	return readStudyTrialHistory(verified, trial)
 }

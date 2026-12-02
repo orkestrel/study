@@ -10,6 +10,7 @@ import type {
 	StudyExchangeDestination,
 	StudyExchangeHistory,
 	StudyExchangeAncestor,
+	StudySealedResult,
 } from '../stores/types.js'
 import type { StudyOllamaKeyedSelection, StudyOllamaReplaySelection } from '../ollama/types.js'
 import type { ArtifactInventory } from '../artifacts/types.js'
@@ -27,7 +28,7 @@ import { computeArtifactContentDigest } from '../artifacts/helpers.js'
 import { STUDY_DRAIN_DURATION, STUDY_PACKAGE } from './constants.js'
 import { buildStudyOllamaModels } from '../ollama/helpers.js'
 import { isStudyOllamaMetadata } from '../ollama/validators.js'
-import { readStudyExchanges, readStudyResult } from '../stores/helpers.js'
+import { readStudyResult, readStudyTrialHistory } from '../stores/helpers.js'
 import { isStudyExchangeDeclaration } from '../stores/validators.js'
 import {
 	isStudyExchangeDestination,
@@ -178,34 +179,56 @@ export function readStudyPreparedDestination(
 	return prepared
 }
 
-/** Rechecks the sealed source and this trial's prefix under the executing profile declaration.
+/** Checks that a replay selection is well formed and that the executing profile declares a provider and valid metadata settings.
  * @param selection - The explicit sealed source and offline behavior.
- * @param profile - The executing profile, whose bounds remain authoritative.
- * @param trial - The trial whose history must be present.
- * @param declaration - The worker's executing declaration, when available.
- * @returns Complete verified history before any dependent sender or worker starts.
+ * @param profile - The executing profile.
+ * @throws StudyError - Thrown with `CONFIG` when the selection is malformed or the profile lacks a provider or valid metadata settings.
  * @example
  * ```ts
- * declare const selection: StudyOllamaReplaySelection
  * declare const profile: StudyProfile
- * declare const trial: StudyTrial
- * const history = await readStudyReplayHistory(selection, profile, trial)
- * history.exchanges.length >= (selection.prefix[trial.id] ?? 0) // true
+ * validateStudyReplaySelection(
+ * 	{ result: 'tmp/studies/source', prefix: { 'r1-s1-a1': 4 }, offline: true },
+ * 	profile,
+ * )
  * ```
  */
-export async function readStudyReplayHistory(
+export function validateStudyReplaySelection(
 	selection: StudyOllamaReplaySelection,
 	profile: StudyProfile,
-	trial: StudyTrial,
-	declaration?: StudyExchangeDeclaration,
-): Promise<StudyExchangeHistory> {
+): void {
 	if (!isStudyReplaySelection(selection)) throw new StudyError('CONFIG', 'Invalid replay selection')
 	if (profile.provider === undefined || !isStudyOllamaMetadata(profile.settings?.metadata))
 		throw new StudyError('CONFIG', 'Recording requires valid metadata settings')
-	const result = await readStudyResult(selection.result)
-	if (result.status !== 'sealed') throw new StudyError('CUSTODY', 'Replay requires a sealed result')
-	const history = await readStudyExchanges(result, trial.id)
-	const prefix = selection.prefix[trial.id]
+}
+
+/** Checks one trial's history from a verified sealed source against the replay selection, the executing profile, and a worker's executing declaration.
+ * @param history - The trial's history, read from the verified source.
+ * @param source - The verified sealed source the history came from.
+ * @param selection - The explicit sealed source and offline behavior.
+ * @param profile - The executing profile, whose bounds remain authoritative.
+ * @param declaration - The worker's executing declaration, when available.
+ * @throws StudyError - Thrown with `CONFIG` when the prefix does not cover the trial, the declaration's ancestor or horizon differs, a live prefix ends outside execution, or the recorded procedure or models differ from the profile.
+ * @example
+ * ```ts
+ * declare const source: StudySealedResult
+ * declare const selection: StudyOllamaReplaySelection
+ * declare const profile: StudyProfile
+ * validateStudyReplayHistory(
+ * 	await readStudyTrialHistory(source, 'r1-s1-a1'),
+ * 	source,
+ * 	selection,
+ * 	profile,
+ * )
+ * ```
+ */
+export function validateStudyReplayHistory(
+	history: StudyExchangeHistory,
+	source: StudySealedResult,
+	selection: StudyOllamaReplaySelection,
+	profile: StudyProfile,
+	declaration?: StudyExchangeDeclaration,
+): void {
+	const prefix = selection.prefix[history.declaration.trial]
 	if (
 		prefix === undefined ||
 		prefix > history.exchanges.length ||
@@ -216,10 +239,10 @@ export async function readStudyReplayHistory(
 		declaration !== undefined &&
 		(declaration.ancestor === undefined ||
 			declaration.ancestor.prefix !== prefix ||
-			declaration.ancestor.result !== result.manifest.id ||
+			declaration.ancestor.result !== source.manifest.id ||
 			declaration.ancestor.seal !== history.seal ||
 			canonicalStringify(declaration.ancestor.identity) !==
-				canonicalStringify(result.manifest.identity) ||
+				canonicalStringify(source.manifest.identity) ||
 			canonicalStringify(declaration.ancestor.file) !== canonicalStringify(history.file) ||
 			canonicalStringify(history.declaration.goals) !==
 				canonicalStringify(declaration.goals.slice(0, history.declaration.goals.length)))
@@ -243,6 +266,34 @@ export async function readStudyReplayHistory(
 			canonicalStringify(buildStudyOllamaModels(profile.provider))
 	)
 		throw new StudyError('CONFIG', 'Replay declaration differs from recorded execution')
+}
+
+/** Rechecks the sealed source and this trial's prefix under the executing profile declaration.
+ * @param selection - The explicit sealed source and offline behavior.
+ * @param profile - The executing profile, whose bounds remain authoritative.
+ * @param trial - The trial whose history must be present.
+ * @param declaration - The worker's executing declaration, when available.
+ * @returns Complete verified history before any dependent sender or worker starts.
+ * @example
+ * ```ts
+ * declare const selection: StudyOllamaReplaySelection
+ * declare const profile: StudyProfile
+ * declare const trial: StudyTrial
+ * const history = await readStudyReplayHistory(selection, profile, trial)
+ * history.exchanges.length >= (selection.prefix[trial.id] ?? 0) // true
+ * ```
+ */
+export async function readStudyReplayHistory(
+	selection: StudyOllamaReplaySelection,
+	profile: StudyProfile,
+	trial: StudyTrial,
+	declaration?: StudyExchangeDeclaration,
+): Promise<StudyExchangeHistory> {
+	validateStudyReplaySelection(selection, profile)
+	const result = await readStudyResult(selection.result)
+	if (result.status !== 'sealed') throw new StudyError('CUSTODY', 'Replay requires a sealed result')
+	const history = await readStudyTrialHistory(result, trial.id)
+	validateStudyReplayHistory(history, result, selection, profile, declaration)
 	return history
 }
 
@@ -274,7 +325,7 @@ export async function readStudyKeyedHistories(
 	const models = canonicalStringify(buildStudyOllamaModels(profile.provider))
 	const histories: StudyExchangeHistory[] = []
 	for (const trial of result.manifest.schedule)
-		histories.push(await readStudyExchanges(result, trial.id))
+		histories.push(await readStudyTrialHistory(result, trial.id))
 	if (histories.some((history) => canonicalStringify(history.declaration.models) !== models))
 		throw new StudyError('CONFIG', 'Keyed replay source declares other models')
 	return {

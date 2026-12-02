@@ -49,6 +49,8 @@ import {
 	readStudyPreparedDestination,
 	validateStudyRuntime,
 	readStudyReplayHistory,
+	validateStudyReplayHistory,
+	validateStudyReplaySelection,
 } from '../../../../src/server/processes/helpers.js'
 
 describe('process helpers', () => {
@@ -161,6 +163,53 @@ describe('process helpers', () => {
 					trial,
 				),
 			).rejects.toThrow(/before postflight/)
+		} finally {
+			scratch.destroy()
+		}
+	}, 30000)
+	it('checks a replay selection and each trial history from one verified source without reading it again', async () => {
+		const scratch = createScratch()
+		try {
+			const fixture = await retainStudyExchangeFixture(resolve(scratch.path, 'result'))
+			await fixture.store.seal()
+			const result = await readStudyResult(fixture.directory)
+			if (result.status !== 'sealed') throw new Error('Missing sealed source')
+			const trial = requireValue(result.manifest.schedule[0])
+			const history = await readStudyExchanges(result, trial.id)
+			const profile = parseStudyProfile({
+				...buildStudyProfile(),
+				provider: { ...buildStudyDaemonProvider(), daemon: undefined },
+				record: history.declaration.record,
+				settings: {
+					metadata: history.declaration.metadata,
+					procedure: history.declaration.procedure,
+				},
+			})
+			const selection = {
+				result: fixture.directory,
+				prefix: { [trial.id]: history.completion.count },
+				offline: true,
+			}
+			expect(validateStudyReplaySelection(selection, profile)).toBeUndefined()
+			expect(() =>
+				validateStudyReplaySelection({ ...selection, prefix: { [trial.id]: -1 } }, profile),
+			).toThrow(/Invalid replay selection/)
+			expect(() =>
+				validateStudyReplaySelection(selection, { ...profile, settings: undefined }),
+			).toThrow(/valid metadata settings/)
+			expect(validateStudyReplayHistory(history, result, selection, profile)).toBeUndefined()
+			expect(() =>
+				validateStudyReplayHistory(history, result, { ...selection, prefix: {} }, profile),
+			).toThrow(/does not cover/)
+			expect(() =>
+				validateStudyReplayHistory(history, result, selection, profile, history.declaration),
+			).toThrow(/ancestor differs/)
+			expect(() =>
+				validateStudyReplayHistory(history, result, selection, {
+					...profile,
+					settings: { ...profile.settings, procedure: 'unrecorded' },
+				}),
+			).toThrow(/differs from recorded execution/)
 		} finally {
 			scratch.destroy()
 		}

@@ -9,7 +9,7 @@ import type {
 import type { JSONValue } from '@orkestrel/contract'
 import type { StreamTargetInterface } from '@orkestrel/console/server'
 import type { FileHandle } from 'node:fs/promises'
-import type { StudySealedResult } from '../stores/types.js'
+import type { StudyExchangeHistory, StudySealedResult } from '../stores/types.js'
 import type { StudyOllamaKeyedSelection, StudyOllamaReplaySelection } from '../ollama/types.js'
 import type {
 	StudyCommandOptions,
@@ -64,6 +64,8 @@ import {
 	resolveStudyInstrument,
 	readStudyKeyedHistories,
 	readStudyReplayHistory,
+	validateStudyReplayHistory,
+	validateStudyReplaySelection,
 	validateStudyRuntime,
 	valueToWire,
 } from '../processes/helpers.js'
@@ -80,6 +82,7 @@ import {
 	readStudyProgress,
 	readStudyResult,
 	readStudyExchanges,
+	readStudyTrialHistory,
 } from '../stores/helpers.js'
 import { isStudyCustodyManifest } from '../stores/validators.js'
 import { StudyAssessmentStore } from '../stores/StudyAssessmentStore.js'
@@ -426,11 +429,14 @@ export class StudyCommand {
 	async #execution(request: StudyExecutionRequest, signal: AbortSignal): Promise<JSONValue> {
 		const continuation =
 			request.extend === undefined ? undefined : await this.#extend(request, signal)
-		const replay =
-			continuation?.replay ??
-			(request.replay === undefined ? undefined : await this.#replay(request, signal))
+		const replayed =
+			continuation === undefined && request.replay !== undefined
+				? await this.#replay(request, signal)
+				: undefined
+		const replay = continuation?.replay ?? replayed?.selection
 		const keyed = await this.#keyed(request)
-		const source = replay === undefined ? undefined : await readStudyResult(replay.result)
+		const source =
+			replayed?.source ?? (replay === undefined ? undefined : await readStudyResult(replay.result))
 		if (source !== undefined && source.status !== 'sealed')
 			throw new StudyError('CUSTODY', 'Replay source is not sealed')
 		const ancestor =
@@ -561,8 +567,13 @@ export class StudyCommand {
 												? undefined
 												: {
 														...ancestor,
-														file: (await readStudyReplayHistory(replay, preparation.profile, trial))
-															.file,
+														// A continuation checks its derived prefix here; a replay reuses the histories its selection verified.
+														file: (
+															replayed?.histories.find(
+																(history) => history.declaration.trial === trial.id,
+															) ??
+															(await readStudyReplayHistory(replay, preparation.profile, trial))
+														).file,
 														prefix,
 													},
 											keyed?.source,
@@ -773,7 +784,11 @@ export class StudyCommand {
 	async #replay(
 		request: StudyExecutionRequest,
 		signal: AbortSignal,
-	): Promise<StudyOllamaReplaySelection> {
+	): Promise<{
+		readonly selection: StudyOllamaReplaySelection
+		readonly source: StudySealedResult
+		readonly histories: readonly StudyExchangeHistory[]
+	}> {
 		if (!isStudyReplaySelection(request.replay))
 			throw new StudyError(
 				'CONFIG',
@@ -821,9 +836,13 @@ export class StudyCommand {
 			!schedule.every((trial) => Object.hasOwn(selection.prefix, trial.id))
 		)
 			throw new StudyError('CONFIG', 'Replay declaration or scheduled membership changed')
+		const histories: StudyExchangeHistory[] = []
 		for (const trial of schedule) {
 			signal.throwIfAborted()
-			await readStudyReplayHistory(selection, profile, trial)
+			validateStudyReplaySelection(selection, profile)
+			const history = await readStudyTrialHistory(source, trial.id)
+			validateStudyReplayHistory(history, source, selection, profile)
+			histories.push(history)
 		}
 		const artifacts = new StudyArtifactLoader({
 			root,
@@ -853,7 +872,7 @@ export class StudyCommand {
 		)
 			throw new StudyError('CONFIG', 'Replay execution bounds or declaration changed after check')
 		artifacts.verify()
-		return selection
+		return { selection, source, histories }
 	}
 
 	async #grade(request: StudyGradeRequest, signal: AbortSignal): Promise<JSONValue> {

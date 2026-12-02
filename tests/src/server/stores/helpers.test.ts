@@ -65,6 +65,8 @@ import {
 	publishStudyBytes,
 	projectStudyExchangeIdentity,
 	readStudyTrialExchanges,
+	readStudyTrialHistory,
+	readStudyExchanges,
 	readStudyProgress,
 	readStudyProgressAttempt,
 	readStudyProgressPrefix,
@@ -1744,6 +1746,43 @@ describe('readStudyTrialExchanges keyed binding', () => {
 			await expect(
 				readStudyTrialExchanges(result.directory, result.manifest, trial, file),
 			).rejects.toMatchObject({ code: 'CUSTODY', message: 'Evidence refers to an invalid goal' })
+		} finally {
+			scratch.destroy()
+		}
+	}, 20000)
+})
+
+describe('readStudyTrialHistory', () => {
+	it('reads the history a verification returns without verifying the result again, and refuses a changed sidecar', async () => {
+		const scratch = createScratch()
+		try {
+			const retained = await retainStudyExchangeFixture(
+				join(scratch.path, 'recorded'),
+				'complete',
+				true,
+				true,
+				true,
+			)
+			await retained.store.seal()
+			const result = await readStudyResult(retained.directory)
+			if (result.status !== 'sealed') throw new Error('Missing sealed recording')
+			const trial = requireValue(result.manifest.schedule[0]).id
+			const history = await readStudyExchanges(result, trial)
+			expect(await readStudyTrialHistory(result, trial)).toEqual(history)
+			const attempt = join(retained.directory, 'execution', 'trials', trial, 'attempt.json')
+			await writeFile(attempt, `${await readFile(attempt, 'utf8')} `)
+			await expect(readStudyExchanges(result, trial)).rejects.toMatchObject({ code: 'CUSTODY' })
+			expect(await readStudyTrialHistory(result, trial)).toEqual(history)
+			const sidecar = join(retained.directory, 'execution', 'trials', trial, 'exchanges.jsonl')
+			await writeFile(sidecar, `${await readFile(sidecar, 'utf8')} `)
+			await expect(readStudyTrialHistory(result, trial)).rejects.toMatchObject({
+				code: 'CUSTODY',
+				message: 'Exchange sidecar changed during reading',
+			})
+			await expect(readStudyTrialHistory(result, 'absent')).rejects.toMatchObject({
+				code: 'CUSTODY',
+				message: 'Recorded trial is missing its exchange sidecar',
+			})
 		} finally {
 			scratch.destroy()
 		}
