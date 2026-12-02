@@ -179,7 +179,7 @@ export function readStudyPreparedDestination(
 	return prepared
 }
 
-/** Checks, before the sealed source is read, that a replay selection is well formed and that the executing profile declares a provider and valid metadata settings.
+/** Checks that a replay selection is well formed and that the executing profile declares a provider and valid metadata settings.
  * @param selection - The explicit sealed source and offline behavior.
  * @param profile - The executing profile.
  * @throws StudyError - Thrown with `CONFIG` when the selection is malformed or the profile lacks a provider or valid metadata settings.
