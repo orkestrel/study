@@ -25,6 +25,7 @@ import type {
 	StudyResultRefusal,
 	StudyResultView,
 	StudySealedResult,
+	StudyTrialEvidence,
 } from './types.js'
 import type { JSONValue } from '@orkestrel/contract'
 import type { FileHandle } from 'node:fs/promises'
@@ -46,13 +47,13 @@ import { STUDY_FRAME_BYTES } from '../processes/constants.js'
 import { STUDY_ATTEMPT_PART, STUDY_CUSTODY_BYTES, STUDY_PACKET_DISCLOSURE } from './constants.js'
 import {
 	isStudyCustodyAttempt,
-	isStudyCustodyEvidence,
 	isStudyCustodyManifest,
 	isStudyCustodySeal,
 	isStudyExchangeDeclaration,
 	isStudyExchangeHistory,
 	isStudyExchangeRow,
 } from './validators.js'
+import { parseStudyCustodyRow } from './parsers.js'
 
 /** Locates the first differing byte, including a length difference after a shared prefix.
  * @param expected - The recorded bytes.
@@ -518,7 +519,7 @@ export async function scanStudyTree(
  * @param bytes - The exact JSONL file
  * @param manifest - The bounds and scenario declarations
  * @param trial - The scheduled trial identity
- * @returns Nothing when evidence satisfies its custody contract
+ * @returns The evidence rows in line order when evidence satisfies its custody contract
  * @throws StudyError - Thrown when evidence is partial, invalid, foreign, or oversized
  * @example
  * ```ts
@@ -529,7 +530,7 @@ export function validateStudyEvidenceBytes(
 	bytes: Uint8Array,
 	manifest: StudyManifest,
 	trial: string,
-): void {
+): readonly StudyEvidence[] {
 	const scheduled = manifest.schedule.find((entry) => entry.id === trial)
 	const scenario = manifest.scenarios.find((entry) => entry.id === scheduled?.scenario)
 	if (scenario === undefined || bytes.byteLength > manifest.bounds.trial.bytes)
@@ -542,15 +543,12 @@ export function validateStudyEvidenceBytes(
 		.split(/\r\n|\n/)
 		.slice(0, -1)
 		.map((line) => {
-			const evidence = parseJSON(line)
-			return {
-				goal:
-					isStudyCustodyEvidence(evidence) &&
-					scenario.goals.some((goal) => goal.id === evidence.goal)
-						? evidence.goal
-						: undefined,
-				size: Buffer.byteLength(`${line}\n`, 'utf8'),
-			}
+			const evidence = parseStudyCustodyRow(line)
+			const row =
+				evidence !== undefined && scenario.goals.some((goal) => goal.id === evidence.goal)
+					? evidence
+					: undefined
+			return { row, goal: row?.goal, size: Buffer.byteLength(`${line}\n`, 'utf8') }
 		})
 	// Only the lines before the first invalid one count: an overflow among them is the earlier refusal.
 	const invalid = records.findIndex(({ goal }) => goal === undefined)
@@ -562,6 +560,7 @@ export function validateStudyEvidenceBytes(
 	)
 		throw new StudyError('CUSTODY', 'Evidence exceeds a goal allowance')
 	if (invalid !== -1) throw new StudyError('CUSTODY', 'Evidence refers to an invalid goal')
+	return Object.freeze(records.flatMap(({ row }) => (row === undefined ? [] : [row])))
 }
 
 /**
@@ -641,6 +640,8 @@ export async function readStudyResult(directory: string): Promise<StudyResultVie
 	)
 		throw new StudyError('CUSTODY', 'Manifest changed during inventory reading')
 	const attempts: StudyAttempt[] = []
+	// A recorded trial's verified evidence, which its sidecar join reuses while the file still holds those bytes.
+	const verified: Array<readonly [string, StudyTrialEvidence]> = []
 	for (const trial of manifest.schedule) {
 		const evidence = files.find((entry) => entry.path === `trials/${trial.id}/evidence.jsonl`)
 		if (evidence !== undefined && sealed) {
@@ -650,7 +651,8 @@ export async function readStudyResult(directory: string): Promise<StudyResultVie
 			)
 			if (hashStudyBytes(bytes) !== evidence.digest)
 				throw new StudyError('CUSTODY', 'Evidence changed during inventory reading')
-			validateStudyEvidenceBytes(bytes, manifest, trial.id)
+			const rows = validateStudyEvidenceBytes(bytes, manifest, trial.id)
+			if (manifest.record !== undefined) verified.push([trial.id, { bytes, rows }])
 		}
 		const terminal = files.find((entry) => entry.path === `trials/${trial.id}/attempt.json`)
 		if (terminal === undefined) continue
@@ -695,11 +697,12 @@ export async function readStudyResult(directory: string): Promise<StudyResultVie
 	)
 		throw new StudyError('CUSTODY', 'Execution seal does not match the complete byte inventory')
 	if (manifest.record !== undefined) {
+		const evidence = new Map(verified)
 		for (const trial of manifest.schedule) {
 			const file = files.find((entry) => entry.path === `trials/${trial.id}/exchanges.jsonl`)
 			if (file === undefined)
 				throw new StudyError('CUSTODY', 'Recorded trial is missing its exchange sidecar')
-			await readStudyTrialExchanges(absolute, manifest, trial.id, file)
+			await readStudyTrialExchanges(absolute, manifest, trial.id, file, evidence.get(trial.id))
 		}
 	}
 	return Object.freeze({
@@ -942,10 +945,14 @@ export async function readStudyProgress(
 			// The segment after the last LF is a row the writer may not have finished, so it is never read.
 			const lines = segments.slice(0, -1)
 			const rows = lines.map((line, index) => {
-				const row = attempt((): unknown =>
-					decodeStudyJSON(line.at(-1) === 0x0d ? line.subarray(0, -1) : line),
+				const row = attempt(() =>
+					parseStudyCustodyRow(
+						new TextDecoder('utf-8', { fatal: true }).decode(
+							line.at(-1) === 0x0d ? line.subarray(0, -1) : line,
+						),
+					),
 				)
-				if (!row.success || !isStudyCustodyEvidence(row.value) || !horizon.includes(row.value.goal))
+				if (!row.success || row.value === undefined || !horizon.includes(row.value.goal))
 					throw new StudyError(
 						'CUSTODY',
 						`Evidence line ${index + 1} of trial ${trial.id} is not a row of a declared goal`,
@@ -1464,6 +1471,7 @@ export function validateStudyExchangeEvidence(
  * @param manifest - The verified manifest declaring recording and bounds.
  * @param trial - The exact scheduled trial id.
  * @param file - The inventory identity read for this sidecar.
+ * @param verified - The trial's evidence bytes the caller validated with this manifest, and the rows `validateStudyEvidenceBytes` returned for them; the join reuses those rows while the evidence file still holds exactly those bytes, and validates the file again otherwise. Default: none, so the file is validated.
  * @returns Complete rows after byte, declaration and evidence joins.
  * @example
  * ```ts
@@ -1478,6 +1486,7 @@ export async function readStudyTrialExchanges(
 	manifest: StudyManifest,
 	trial: string,
 	file: StudyFile,
+	verified?: StudyTrialEvidence,
 ): Promise<readonly StudyExchangeRow[]> {
 	if (manifest.record === undefined || file.path !== `trials/${trial}/exchanges.jsonl`)
 		throw new StudyError('CUSTODY', 'Sidecar has no recording declaration')
@@ -1514,16 +1523,10 @@ export async function readStudyTrialExchanges(
 		join(directory, 'execution', 'trials', trial, 'evidence.jsonl'),
 		manifest.bounds.trial.bytes,
 	)
-	validateStudyEvidenceBytes(evidenceBytes, manifest, trial)
-	const evidence = new TextDecoder('utf-8', { fatal: true })
-		.decode(evidenceBytes)
-		.split(/\r\n|\n/)
-		.slice(0, -1)
-		.map((line) => {
-			const row = parseJSON(line)
-			if (!isStudyCustodyEvidence(row)) throw new StudyError('CUSTODY', 'Invalid exchange evidence')
-			return row
-		})
+	const evidence =
+		verified !== undefined && Buffer.compare(verified.bytes, evidenceBytes) === 0
+			? verified.rows
+			: validateStudyEvidenceBytes(evidenceBytes, manifest, trial)
 	validateStudyExchangeEvidence(rows, evidence)
 	return rows
 }

@@ -37,6 +37,8 @@ import {
 	buildStudyCostFixture,
 	buildStudySpreadFixture,
 	retainStudyFixture,
+	resealStudyFixture,
+	STUDY_NONCANONICAL_ROWS,
 	ARTIFACT_CLOSURE_FILES,
 	buildArtifactClosureOptions,
 	STUDY_DAEMON_STARTUP,
@@ -866,6 +868,12 @@ describe('study command helpers', () => {
 			rewrite: () => '{"event":1}\n',
 			message: 'Evidence row is invalid',
 		},
+		{
+			name: 'with a row that overflows a number under a matching digest',
+			sealed: true,
+			rewrite: () => '{"event":"saved","goal":"write","value":{"n":[1e999]}}\n',
+			message: 'Evidence row is invalid',
+		},
 	])(
 		'refuses sealed evidence $name with a custody failure naming it',
 		async ({ sealed, rewrite, message }) => {
@@ -899,6 +907,24 @@ describe('study command helpers', () => {
 		},
 		20000,
 	)
+
+	it('reads sealed rows whose text differs from their JSON text', async () => {
+		const scratch = createScratch()
+		try {
+			const result = await retainStudyFixture(join(scratch.path, 'result'))
+			const trial = requireValue(result.manifest.schedule[0])
+			await writeFile(
+				join(result.directory, 'execution', 'trials', trial.id, 'evidence.jsonl'),
+				`${STUDY_NONCANONICAL_ROWS.join('\n')}\n`,
+			)
+			const seal = await resealStudyFixture(result.directory, result.manifest)
+			const evidence = await collectStudyEvidence({ ...result, seal })
+			expect(evidence[trial.id]).toHaveLength(STUDY_NONCANONICAL_ROWS.length)
+			expect(evidence[trial.id]?.[0]?.value).toEqual({ 9: 2, 10: 1 })
+		} finally {
+			scratch.destroy()
+		}
+	}, 20000)
 })
 
 describe('study selection helpers', () => {

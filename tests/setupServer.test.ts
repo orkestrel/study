@@ -100,6 +100,7 @@ import {
 	retainStudyWideFixture,
 	buildStudyObservedResult,
 	changeStudyPublishedResult,
+	resealStudyFixture,
 	spawnStudyScript,
 	writeStudyAgent,
 	writeStudyTaskAdapter,
@@ -957,6 +958,22 @@ describe('study server fixtures', () => {
 			expect(readFileSync(evidence, 'utf8')).toBe(
 				`${before}{"event":"saved","goal":"write","value":"saved:fabricated"}\n`,
 			)
+		} finally {
+			scratch.destroy()
+		}
+	})
+	it('reseals a retained result over its changed execution bytes', async () => {
+		const scratch = createScratch()
+		try {
+			const result = await retainStudyFixture(join(scratch.path, 'result'))
+			const trial = requireValue(result.manifest.schedule[0])
+			writeFileSync(
+				join(result.directory, 'execution', 'trials', trial.id, 'evidence.jsonl'),
+				'{"event":"saved","goal":"write","value":"changed"}\n',
+			)
+			const seal = await resealStudyFixture(result.directory, result.manifest)
+			expect(seal.id).not.toBe(result.seal.id)
+			expect(parseJSON(readFileSync(join(result.directory, 'seal.json'), 'utf8'))).toEqual(seal)
 		} finally {
 			scratch.destroy()
 		}

@@ -76,6 +76,7 @@ import type {
 	StudyExchangeSinkInterface,
 	StudyPacketBundle,
 	StudyResultStoreInterface,
+	StudySeal,
 	StudySealedResult,
 } from '../src/server/stores/types.js'
 import type { OllamaReplyFixture, StudyMeterFixture } from './setup.js'
@@ -191,9 +192,11 @@ import {
 	computeStudyPacketDigest,
 	projectStudyExchangeIdentity,
 	buildStudyPacketLinks,
+	computeStudySealId,
 	readStudyResult,
 	readStudyExchanges,
 	readStudyExchangeRows,
+	scanStudyExecution,
 } from '../src/server/stores/helpers.js'
 
 /** Moves fixture package manifests and built bytes beneath a consumer's node_modules.
@@ -2406,6 +2409,41 @@ export function buildCustodyPacketLabels(
 }
 
 /** Supplies the one evidence row a retained fixture trial holds by default. */
+/** Lists evidence values whose number tokens parse to a non-finite value, alone and inside records and arrays. */
+export const STUDY_OVERFLOW_VALUES: readonly string[] = Object.freeze([
+	'1e999',
+	'-1e999',
+	`2${'0'.repeat(308)}`,
+	'{"n":[1,{"m":1e999}]}',
+	'[[[-1e999]]]',
+])
+
+/** Lists evidence lines whose text differs from the JSON text of the row they parse to, each holding JSON. */
+export const STUDY_NONCANONICAL_ROWS: readonly string[] = Object.freeze([
+	'{"event":"saved","goal":"write","value":{"10":1,"9":2}}',
+	'{ "event": "saved", "goal": "write", "value": 1 }',
+	'{"event":"saved","goal":"write","value":-0}',
+	'{"event":"saved","goal":"write","value":"\\u0061"}',
+	'{"event":"saved","goal":"write","value":1.0}',
+	'{"event":"saved","goal":"write","value":{"n":1,"n":2}}',
+])
+
+/**
+ * Seals a retained result again over its current execution bytes, so a proof can read evidence a store would refuse to append.
+ * @param directory - The retained result directory
+ * @param manifest - The result's manifest
+ * @returns The seal written to `seal.json`
+ */
+export async function resealStudyFixture(
+	directory: string,
+	manifest: StudyManifest,
+): Promise<StudySeal> {
+	const files = await scanStudyExecution(join(directory, 'execution'), manifest)
+	const seal: StudySeal = { result: manifest.id, id: computeStudySealId(manifest.id, files), files }
+	await writeFile(join(directory, 'seal.json'), encodeStudyJSON(seal))
+	return seal
+}
+
 export const STUDY_FIXTURE_ROWS: readonly StudyEvidence[] = Object.freeze([
 	{ event: 'saved', goal: 'write', value: 'remember' },
 ])

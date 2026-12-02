@@ -68,7 +68,7 @@ import {
 	matchesSystemError,
 } from '../helpers.js'
 import { readStudyBytes } from '../stores/helpers.js'
-import { isStudyCustodyEvidence } from '../stores/validators.js'
+import { parseStudyCustodyRow } from '../stores/parsers.js'
 import { STUDY_CUSTODY_BYTES, STUDY_RESERVED_NAME } from '../stores/constants.js'
 import { readArtifact, verifyArtifactClosure, relocateArtifactPath } from '../artifacts/helpers.js'
 import { collectStudyEntries, resolveStudyInstrument, valueToWire } from '../processes/helpers.js'
@@ -613,8 +613,8 @@ export async function collectStudyEvidence(
 			.split(/\r\n|\n/)
 			.slice(0, -1)
 			.map((line): StudyEvidence => {
-				const row = parseJSON(line)
-				if (!isStudyCustodyEvidence(row)) throw new StudyError('CUSTODY', 'Evidence row is invalid')
+				const row = parseStudyCustodyRow(line)
+				if (row === undefined) throw new StudyError('CUSTODY', 'Evidence row is invalid')
 				return row
 			})
 		retained.push([trial.id, Object.freeze(rows)])

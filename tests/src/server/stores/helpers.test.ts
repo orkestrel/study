@@ -38,6 +38,9 @@ import {
 	writeStudyProgressResult,
 	STUDY_HISTORY_EXTRAS,
 	STUDY_HISTORY_RUNS,
+	STUDY_NONCANONICAL_ROWS,
+	STUDY_OVERFLOW_VALUES,
+	resealStudyFixture,
 	writeStudyHistoryFixture,
 } from '../../../setupServer.js'
 import { encodeStudyJSON, hashStudyBytes } from '../../../../src/server/helpers.js'
@@ -240,6 +243,56 @@ describe('study custody helpers', () => {
 			'declared trial',
 		)
 	})
+
+	it('returns the rows of valid evidence bytes in line order, non-canonical lines included', () => {
+		const manifest = buildCustodyManifest()
+		const trial = requireValue(manifest.schedule[0])
+		const rows = validateStudyEvidenceBytes(
+			Buffer.from(STUDY_NONCANONICAL_ROWS.map((line) => `${line}\n`).join('')),
+			manifest,
+			trial.id,
+		)
+		expect(rows).toHaveLength(STUDY_NONCANONICAL_ROWS.length)
+		expect(rows[0]).toEqual({ event: 'saved', goal: 'write', value: { 9: 2, 10: 1 } })
+		expect(Object.is(rows[2]?.value, -0)).toBe(true)
+	})
+
+	it.each(STUDY_OVERFLOW_VALUES)(
+		'refuses evidence bytes whose row overflows a number as an invalid goal: %s',
+		(value) => {
+			const manifest = buildCustodyManifest()
+			const trial = requireValue(manifest.schedule[0])
+			expect(() =>
+				validateStudyEvidenceBytes(
+					Buffer.from(
+						`{"event":"saved","goal":"write","value":1}\n{"event":"saved","goal":"write","value":${value}}\n`,
+					),
+					manifest,
+					trial.id,
+				),
+			).toThrow('Evidence refers to an invalid goal')
+		},
+	)
+
+	it('refuses a sealed result whose evidence holds an overflowing number, and reads a non-canonical one', async () => {
+		const scratch = createScratch()
+		try {
+			const result = await retainStudyFixture(join(scratch.path, 'result'))
+			const trial = requireValue(result.manifest.schedule[0])
+			const path = join(result.directory, 'execution', 'trials', trial.id, 'evidence.jsonl')
+			await writeFile(path, `${STUDY_NONCANONICAL_ROWS.join('\n')}\n`)
+			await resealStudyFixture(result.directory, result.manifest)
+			await expect(readStudyResult(result.directory)).resolves.toMatchObject({ status: 'sealed' })
+			await writeFile(path, '{"event":"saved","goal":"write","value":{"n":[1e999]}}\n')
+			await resealStudyFixture(result.directory, result.manifest)
+			await expect(readStudyResult(result.directory)).rejects.toMatchObject({
+				code: 'CUSTODY',
+				message: 'Evidence refers to an invalid goal',
+			})
+		} finally {
+			scratch.destroy()
+		}
+	}, 20000)
 
 	it('refuses the earlier of an over-allowance goal and an invalid goal line in line order', () => {
 		const manifest = buildCustodyManifest()
@@ -1006,6 +1059,26 @@ describe('readStudyProgress', () => {
 		}
 	})
 
+	it('reads complete rows whose text differs from their JSON text', async () => {
+		const scratch = createScratch()
+		try {
+			const manifest = buildCustodyManifest()
+			const trial = requireValue(manifest.schedule[0])
+			await writeStudyProgressResult(scratch.path, manifest, {})
+			await mkdir(join(scratch.path, 'execution', 'trials', trial.id), { recursive: true })
+			await writeFile(
+				join(scratch.path, 'execution', 'trials', trial.id, 'evidence.jsonl'),
+				`${STUDY_NONCANONICAL_ROWS.join('\r\n')}\n`,
+			)
+			const progress = await readStudyProgress(scratch.path)
+			expect(progress.trials[0]?.goals.map(({ goal, rows }) => ({ goal, rows }))).toEqual([
+				{ goal: 'write', rows: { first: 1, last: STUDY_NONCANONICAL_ROWS.length } },
+			])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
 	it('refusals: refuses an absent or invalid manifest and names an invalid complete row', async () => {
 		const scratch = createScratch()
 		try {
@@ -1026,6 +1099,11 @@ describe('readStudyProgress', () => {
 				['{"event":"saved","goal":"write","value":1}\n{"event":"saved"}\n', 2],
 				['{"event":"saved","goal":"write","value":1}\n\n', 2],
 				['{"event":"saved","goal":"nope","value":1}\n', 1],
+				[
+					'{"event":"saved","goal":"write","value":1}\n{"event":"saved","goal":"write","value":[-1e999]}\n',
+					2,
+				],
+				[`{"event":"saved","goal":"write","value":{"n":2${'0'.repeat(308)}}}\n`, 1],
 			] as const) {
 				await writeStudyProgressResult(scratch.path, manifest, {})
 				await mkdir(join(scratch.path, 'execution', 'trials', trial.id), { recursive: true })
@@ -1626,6 +1704,46 @@ describe('readStudyTrialExchanges keyed binding', () => {
 				code: 'CUSTODY',
 				message: 'Exchange declaration differs from its trial',
 			})
+		} finally {
+			scratch.destroy()
+		}
+	}, 20000)
+
+	it('reuses verified rows only while the evidence file holds their bytes, and refuses an overflowing row', async () => {
+		const scratch = createScratch()
+		try {
+			const retained = await retainStudyExchangeFixture(join(scratch.path, 'recorded'))
+			await retained.store.seal()
+			const result = await readStudyResult(retained.directory)
+			if (result.status !== 'sealed') throw new Error('Missing sealed recording')
+			const trial = requireValue(result.manifest.schedule[0]).id
+			const file = requireValue(
+				result.seal.files.find((entry) => entry.path === `trials/${trial}/exchanges.jsonl`),
+			)
+			const path = join(result.directory, 'execution', 'trials', trial, 'evidence.jsonl')
+			const bytes = await readFile(path)
+			await expect(
+				readStudyTrialExchanges(result.directory, result.manifest, trial, file, {
+					bytes,
+					rows: [],
+				}),
+			).rejects.toMatchObject({
+				code: 'CUSTODY',
+				message: 'Exchange sidecar and evidence ordinals do not join exactly',
+			})
+			await expect(
+				readStudyTrialExchanges(result.directory, result.manifest, trial, file, {
+					bytes: Buffer.concat([bytes, Buffer.from('\n')]),
+					rows: [],
+				}),
+			).resolves.toBeDefined()
+			await writeFile(
+				path,
+				Buffer.concat([bytes, Buffer.from('{"event":"saved","goal":"write","value":-1e999}\n')]),
+			)
+			await expect(
+				readStudyTrialExchanges(result.directory, result.manifest, trial, file),
+			).rejects.toMatchObject({ code: 'CUSTODY', message: 'Evidence refers to an invalid goal' })
 		} finally {
 			scratch.destroy()
 		}
