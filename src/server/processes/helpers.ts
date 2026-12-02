@@ -179,7 +179,7 @@ export function readStudyPreparedDestination(
 	return prepared
 }
 
-/** Checks that a replay selection is well formed and that the executing profile declares a provider and valid metadata settings.
+/** Checks, before the sealed source is read, that a replay selection is well formed and that the executing profile declares a provider and valid metadata settings.
  * @param selection - The explicit sealed source and offline behavior.
  * @param profile - The executing profile.
  * @throws StudyError - Thrown with `CONFIG` when the selection is malformed or the profile lacks a provider or valid metadata settings.
@@ -202,8 +202,8 @@ export function validateStudyReplaySelection(
 }
 
 /** Checks one trial's history from a verified sealed source against the replay selection, the executing profile, and a worker's executing declaration.
- * @param history - The trial's history, read from the verified source.
- * @param source - The verified sealed source the history came from.
+ * @param history - The trial's history, read from `source` by `readStudyTrialHistory`.
+ * @param source - The sealed source its caller verified once, before reading any trial's history.
  * @param selection - The explicit sealed source and offline behavior.
  * @param profile - The executing profile, whose bounds remain authoritative.
  * @param declaration - The worker's executing declaration, when available.
