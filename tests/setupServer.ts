@@ -1861,7 +1861,7 @@ ${body}
 }
 
 /** Holds one written opening fixture: its loader options, the root whose captures the child counts, and its child entry. */
-export interface StudyArtifactOpeningFixture {
+export interface StudyArtifactOpenFixture {
 	readonly scratch: ScratchInterface
 	readonly options: StudyArtifactLoaderOptions
 	readonly runtime: string
@@ -1869,15 +1869,15 @@ export interface StudyArtifactOpeningFixture {
 }
 
 /** Holds one opening's outcome: the refused step and its error, the evaluated roles, and the captures after each completed step. */
-export interface StudyArtifactOpeningResult {
+export interface StudyArtifactOpenResult {
 	readonly phase: string | undefined
-	readonly error: StudyArtifactOpeningError | undefined
+	readonly error: StudyArtifactOpenError | undefined
 	readonly evaluated: readonly string[]
 	readonly captures: readonly number[]
 }
 
 /** Holds the constructor name, code, and message of an opening's refusal. */
-export interface StudyArtifactOpeningError {
+export interface StudyArtifactOpenError {
 	readonly type: string
 	readonly code: string
 	readonly message: string
@@ -1973,7 +1973,7 @@ export const STUDY_ARTIFACT_DRIFTS: readonly StudyArtifactDrift[] = Object.freez
  * @param scratch - The owned temporary resource the fixture fills.
  * @returns The fixture's loader options, runtime root, and child entry.
  */
-export function writeStudyArtifactOpening(scratch: ScratchInterface): StudyArtifactOpeningFixture {
+export function writeStudyArtifactOpen(scratch: ScratchInterface): StudyArtifactOpenFixture {
 	const markers = scratch.ensure('markers')
 	scratch.write(
 		'runtime/package.json',
@@ -2075,17 +2075,17 @@ console.log(JSON.stringify({ ...outcome, evaluated: readdirSync(${JSON.stringify
 }
 
 /** Runs one opening of a written fixture in a fresh process.
- * @param fixture - The fixture `writeStudyArtifactOpening` wrote.
+ * @param fixture - The fixture `writeStudyArtifactOpen` wrote.
  * @param point - The drift point the child applies the drift at; Default: no drift.
  * @param drift - The drifting file class; Default: no drift.
  * @returns The opening's outcome the child printed.
  * @throws Error - Thrown when the child exits nonzero or prints no outcome.
  */
-export function driveStudyArtifactOpening(
-	fixture: StudyArtifactOpeningFixture,
+export function driveStudyArtifactOpen(
+	fixture: StudyArtifactOpenFixture,
 	point?: StudyArtifactDriftPoint,
 	drift?: StudyArtifactDrift,
-): StudyArtifactOpeningResult {
+): StudyArtifactOpenResult {
 	const change =
 		point === undefined || drift === undefined
 			? {}

@@ -18,8 +18,8 @@ import { StudyArtifactLoader } from '../../../../src/server/processes/StudyArtif
 import {
 	STUDY_ARTIFACT_DRIFT_POINTS,
 	STUDY_ARTIFACT_DRIFTS,
-	driveStudyArtifactOpening,
-	writeStudyArtifactOpening,
+	driveStudyArtifactOpen,
+	writeStudyArtifactOpen,
 } from '../../../setupServer.js'
 import { buildStudyProfile } from '../../../setupStudy.js'
 
@@ -268,7 +268,7 @@ describe('StudyArtifactLoader', () => {
 	it('derives every identity a separately inspected adapter inventory gives', async () => {
 		const scratch = createScratch()
 		try {
-			const { options, runtime } = writeStudyArtifactOpening(scratch)
+			const { options, runtime } = writeStudyArtifactOpen(scratch)
 			const roots = [...options.profile.roots, runtime]
 			const source = { root: dirname(options.adapter), entry: options.adapter }
 			const code = new ArtifactLoader({ entries: [], roots, source, instrument: runtime }).inspect()
@@ -295,7 +295,7 @@ describe('StudyArtifactLoader', () => {
 	it('captures the forest twice to inspect, twice per selected entry and once after them to load, twice to load the adapter, and once per verify', () => {
 		const scratch = createScratch()
 		try {
-			expect(driveStudyArtifactOpening(writeStudyArtifactOpening(scratch))).toEqual({
+			expect(driveStudyArtifactOpen(writeStudyArtifactOpen(scratch))).toEqual({
 				phase: undefined,
 				error: undefined,
 				evaluated: ['adapter', 'agent', 'provider', 'subject'],
@@ -312,11 +312,7 @@ describe('StudyArtifactLoader', () => {
 			(drift) => {
 				const scratch = createScratch()
 				try {
-					const opening = driveStudyArtifactOpening(
-						writeStudyArtifactOpening(scratch),
-						point,
-						drift,
-					)
+					const opening = driveStudyArtifactOpen(writeStudyArtifactOpen(scratch), point, drift)
 					const instrument = drift.kind === 'instrument entry' && point.point !== 'microtask'
 					const refusal = instrument
 						? { type: 'StudyError', code: 'FAULT', message: 'Study instrument bytes drifted' }
