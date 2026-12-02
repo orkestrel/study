@@ -1,8 +1,26 @@
+import { requireValue } from '@orkestrel/test'
 import { createScratch } from '@orkestrel/test/server'
-import { realpathSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { readFileSync, realpathSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { ArtifactLoader } from '../../../../src/server/artifacts/ArtifactLoader.js'
+import {
+	computeArtifactContentDigest,
+	computeArtifactRuntimeDigest,
+} from '../../../../src/server/artifacts/helpers.js'
+import { hashStudyBytes } from '../../../../src/server/helpers.js'
+import {
+	collectStudyEntries,
+	computeStudyBundleDigest,
+	computeStudyInstrumentDigest,
+} from '../../../../src/server/processes/helpers.js'
 import { StudyArtifactLoader } from '../../../../src/server/processes/StudyArtifactLoader.js'
+import {
+	STUDY_ARTIFACT_DRIFT_POINTS,
+	STUDY_ARTIFACT_DRIFTS,
+	driveStudyArtifactOpening,
+	writeStudyArtifactOpening,
+} from '../../../setupServer.js'
 import { buildStudyProfile } from '../../../setupStudy.js'
 
 describe('StudyArtifactLoader', () => {
@@ -245,5 +263,82 @@ describe('StudyArtifactLoader', () => {
 		} finally {
 			scratch.destroy()
 		}
+	})
+
+	it('derives every identity a separately inspected adapter inventory gives', async () => {
+		const scratch = createScratch()
+		try {
+			const { options, runtime } = writeStudyArtifactOpening(scratch)
+			const roots = [...options.profile.roots, runtime]
+			const source = { root: dirname(options.adapter), entry: options.adapter }
+			const code = new ArtifactLoader({ entries: [], roots, source, instrument: runtime }).inspect()
+			const selected = new ArtifactLoader({
+				entries: collectStudyEntries(options.profile),
+				roots,
+				source,
+				instrument: runtime,
+			}).inspect()
+			const entry = hashStudyBytes(readFileSync(options.entry))
+			expect(await new StudyArtifactLoader(options).inspect()).toEqual({
+				runtime: computeArtifactRuntimeDigest(code),
+				content: computeArtifactContentDigest({ ...code, entries: selected.entries }, entry),
+				agent: computeStudyBundleDigest(code, options.profile.agent),
+				subject: computeStudyBundleDigest(code, options.profile.subject),
+				provider: computeStudyBundleDigest(code, requireValue(options.profile.provider).entry),
+				instrument: computeStudyInstrumentDigest(entry, code),
+			})
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('captures the forest twice to inspect, twice per selected entry and once after them to load, twice to load the adapter, and once per verify', () => {
+		const scratch = createScratch()
+		try {
+			expect(driveStudyArtifactOpening(writeStudyArtifactOpening(scratch))).toEqual({
+				phase: undefined,
+				error: undefined,
+				evaluated: ['adapter', 'agent', 'provider', 'subject'],
+				captures: [2, 9, 11, 12],
+			})
+		} finally {
+			scratch.destroy()
+		}
+	}, 30000)
+
+	describe.each(STUDY_ARTIFACT_DRIFT_POINTS)('drift $point', (point) => {
+		it.each(STUDY_ARTIFACT_DRIFTS)(
+			'refuses $kind drift at the step that verifies it next',
+			(drift) => {
+				const scratch = createScratch()
+				try {
+					const opening = driveStudyArtifactOpening(
+						writeStudyArtifactOpening(scratch),
+						point,
+						drift,
+					)
+					const instrument = drift.kind === 'instrument entry' && point.point !== 'microtask'
+					const refusal = instrument
+						? { type: 'StudyError', code: 'FAULT', message: 'Study instrument bytes drifted' }
+						: { type: 'ArtifactError', code: 'ARTIFACT', message: 'Artifact inventory drifted' }
+					expect({
+						phase: opening.phase,
+						error: opening.error,
+						evaluated: opening.evaluated,
+					}).toEqual(
+						drift.kind === 'intent manifest member'
+							? {
+									phase: undefined,
+									error: undefined,
+									evaluated: ['adapter', 'agent', 'provider', 'subject'],
+								}
+							: { phase: point.phase, error: refusal, evaluated: point.evaluated },
+					)
+				} finally {
+					scratch.destroy()
+				}
+			},
+			30000,
+		)
 	})
 })

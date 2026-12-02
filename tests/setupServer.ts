@@ -61,6 +61,7 @@ import type {
 	StudyOllamaTransportOptions,
 } from '../src/server/ollama/types.js'
 import type {
+	StudyArtifactLoaderOptions,
 	StudyChannelOptions,
 	StudyProcessSessionOptions,
 	StudySettleHandler,
@@ -82,7 +83,7 @@ import type {
 import type { OllamaReplyFixture, StudyMeterFixture } from './setup.js'
 import type { DistributionObservation, DistributionStage } from './setupDistribution.js'
 import { BudgetError as LocalBudgetError, isBudgetError } from '@orkestrel/budget'
-import { isArray, isInteger, isObject, isRecord, parseJSON } from '@orkestrel/contract'
+import { isArray, isInteger, isObject, isRecord, isString, parseJSON } from '@orkestrel/contract'
 import { createMCPLegacy, createMCPServer } from '@orkestrel/mcp'
 import { createMCPRoutes } from '@orkestrel/mcp/server'
 import { createOllama, extractMetrics } from '@orkestrel/ollama'
@@ -136,7 +137,7 @@ import {
 } from './setupDistribution.js'
 import { createScratch, destroyScratch, isRunning, readInventory } from '@orkestrel/test/server'
 import { createTeardown, requireValue, waitForCondition, waitForEvent } from '@orkestrel/test'
-import { fork, spawn } from 'node:child_process'
+import { fork, spawn, spawnSync } from 'node:child_process'
 import {
 	appendFileSync,
 	copyFileSync,
@@ -1855,6 +1856,444 @@ registerHooks({ resolve(specifier, context, next) {
 } })
 const { ArtifactLoader } = await import(${JSON.stringify(`${library}server/artifacts/ArtifactLoader.ts`)})
 ${body}
+`,
+	)
+}
+
+/** Holds one written opening fixture: its loader options, the root whose captures the child counts, and its child entry. */
+export interface StudyArtifactOpeningFixture {
+	readonly scratch: ScratchInterface
+	readonly options: StudyArtifactLoaderOptions
+	readonly runtime: string
+	readonly worker: string
+}
+
+/** Holds one opening's outcome: the refused step and its error, the evaluated roles, and the captures after each completed step. */
+export interface StudyArtifactOpeningResult {
+	readonly phase: string | undefined
+	readonly error: StudyArtifactOpeningError | undefined
+	readonly evaluated: readonly string[]
+	readonly captures: readonly number[]
+}
+
+/** Holds the constructor name, code, and message of an opening's refusal. */
+export interface StudyArtifactOpeningError {
+	readonly type: string
+	readonly code: string
+	readonly message: string
+}
+
+/** Declares one drift point of an opening, with the step that refuses it and the roles evaluated before it. */
+export interface StudyArtifactDriftPoint {
+	readonly point: string
+	readonly phase: string
+	readonly evaluated: readonly string[]
+}
+
+/** Declares one drifting file class: the fixture-relative path and its replacement bytes, or undefined to remove it. */
+export interface StudyArtifactDrift {
+	readonly kind: string
+	readonly path: string
+	readonly content: string | undefined
+}
+
+/** Lists the opening's drift points: before `load`, in a microtask the agent entry schedules, between `load` and `adapter`, and before the closing `verify`. */
+export const STUDY_ARTIFACT_DRIFT_POINTS: readonly StudyArtifactDriftPoint[] = Object.freeze([
+	Object.freeze({ point: 'before-load', phase: 'load', evaluated: Object.freeze([]) }),
+	Object.freeze({ point: 'microtask', phase: 'load', evaluated: Object.freeze(['agent']) }),
+	Object.freeze({
+		point: 'between',
+		phase: 'adapter',
+		evaluated: Object.freeze(['agent', 'provider', 'subject']),
+	}),
+	Object.freeze({
+		point: 'before-close',
+		phase: 'verify',
+		evaluated: Object.freeze(['adapter', 'agent', 'provider', 'subject']),
+	}),
+])
+
+/** Holds the agent root's manifest, whose `dependencies` member is install intent outside every digest. */
+export const STUDY_ARTIFACT_AGENT_MANIFEST = Object.freeze({
+	name: 'fixture-agent',
+	version: '1.0.0',
+	type: 'module',
+	dependencies: Object.freeze({ 'fixture-dependency': '^1.0.0' }),
+})
+
+/** Lists the drifting file classes of an opening fixture. */
+export const STUDY_ARTIFACT_DRIFTS: readonly StudyArtifactDrift[] = Object.freeze([
+	Object.freeze({
+		kind: 'imported',
+		path: 'agent/dist/member.js',
+		content: 'export const value = 8\n',
+	}),
+	Object.freeze({
+		kind: 'not imported',
+		path: 'agent/dist/unused.js',
+		content: 'export const unused = false\n',
+	}),
+	Object.freeze({
+		kind: 'kept manifest member',
+		path: 'agent/package.json',
+		content: JSON.stringify({ ...STUDY_ARTIFACT_AGENT_MANIFEST, version: '1.0.1' }),
+	}),
+	Object.freeze({
+		kind: 'intent manifest member',
+		path: 'agent/package.json',
+		content: JSON.stringify({
+			...STUDY_ARTIFACT_AGENT_MANIFEST,
+			dependencies: { 'fixture-dependency': '^2.0.0' },
+		}),
+	}),
+	Object.freeze({
+		kind: 'adapter source',
+		path: 'adapter/index.ts',
+		content: 'export const changed = true\n',
+	}),
+	Object.freeze({
+		kind: 'instrument entry',
+		path: 'runtime/dist/bin/main.js',
+		content: 'throw new Error("changed instrument")\n',
+	}),
+	Object.freeze({
+		kind: 'added',
+		path: 'agent/dist/added.js',
+		content: 'export const added = true\n',
+	}),
+	Object.freeze({ kind: 'removed', path: 'agent/dist/unused.js', content: undefined }),
+])
+
+/** Writes a Study runtime, agent, subject, and provider roots, a strip-only adapter, and a child that opens them through the source loader.
+ * @remarks
+ * Each selected entry and the adapter write a marker under `markers/` when evaluated. The child counts
+ * forest captures as the `opendirSync` calls on the agent root's dist directory, inspects, loads, loads
+ * the adapter, and verifies, applying the drift its argument names at the named point, then prints one
+ * JSON outcome line.
+ * @param scratch - The owned temporary resource the fixture fills.
+ * @returns The fixture's loader options, runtime root, and child entry.
+ */
+export function writeStudyArtifactOpening(scratch: ScratchInterface): StudyArtifactOpeningFixture {
+	const markers = scratch.ensure('markers')
+	scratch.write(
+		'runtime/package.json',
+		JSON.stringify({ name: '@orkestrel/study', version: '1.0.0', type: 'module' }),
+	)
+	const entry = scratch.write(
+		'runtime/dist/bin/main.js',
+		'throw new Error("instrument must not execute")\n',
+	)
+	scratch.write('runtime/dist/src/server/index.js', 'export const server = 1\n')
+	scratch.write('agent/package.json', JSON.stringify(STUDY_ARTIFACT_AGENT_MANIFEST))
+	const agent = scratch.write(
+		'agent/dist/index.js',
+		`import { rmSync, writeFileSync } from 'node:fs'
+import { value } from './member.js'
+writeFileSync(${JSON.stringify(join(markers, 'agent'))}, String(value))
+const drift = JSON.parse(process.argv[2] ?? '{}')
+if (drift.point === 'microtask') queueMicrotask(() => drift.content === undefined ? rmSync(drift.path) : writeFileSync(drift.path, drift.content))
+export const role = 'agent'
+`,
+	)
+	scratch.write('agent/dist/member.js', 'export const value = 7\n')
+	scratch.write('agent/dist/unused.js', 'export const unused = true\n')
+	const [subject, provider] = ['subject', 'provider'].map((role) => {
+		scratch.write(
+			`${role}/package.json`,
+			JSON.stringify({ name: `fixture-${role}`, version: '1.0.0', type: 'module' }),
+		)
+		return scratch.write(
+			`${role}/dist/index.js`,
+			`import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(join(markers, role))}, 'ran')\nexport const role = ${JSON.stringify(role)}\n`,
+		)
+	})
+	if (subject === undefined || provider === undefined) throw new Error('Missing role entry')
+	const adapter = scratch.write(
+		'adapter/index.ts',
+		`import { writeFileSync } from 'node:fs'
+writeFileSync(${JSON.stringify(join(markers, 'adapter'))}, 'ran')
+export function createStudyAdapter(): object {
+	return { validate() {}, driver() { return { async open() { throw new Error('unused') } } }, grade() { return [] } }
+}
+`,
+	)
+	const options = {
+		entry,
+		adapter,
+		root: scratch.path,
+		profile: {
+			...buildStudyProfile(),
+			agent,
+			subject,
+			provider: { ...buildStudyDaemonProvider(), entry: provider },
+			roots: ['agent', 'subject', 'provider'].map((role) => join(scratch.path, role)),
+		},
+	}
+	const loader = new URL('../src/server/processes/StudyArtifactLoader.ts', import.meta.url).href
+	const worker = createArtifactWorker(
+		scratch,
+		`import fs, { readdirSync, rmSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+const tally = { captures: 0 }
+const opendir = fs.opendirSync
+fs.opendirSync = (path, ...rest) => {
+ if (path === ${JSON.stringify(join(scratch.path, 'agent', 'dist'))}) tally.captures += 1
+ return opendir(path, ...rest)
+}
+syncBuiltinESMExports()
+const { StudyArtifactLoader } = await import(${JSON.stringify(loader)})
+const drift = JSON.parse(process.argv[2] ?? '{}')
+const apply = (point) => { if (drift.point === point) drift.content === undefined ? rmSync(drift.path) : writeFileSync(drift.path, drift.content) }
+const artifacts = new StudyArtifactLoader(${JSON.stringify(options)})
+const captures = []
+const state = { phase: 'inspect' }
+const outcome = await (async () => {
+ try {
+  await artifacts.inspect()
+  captures.push(tally.captures)
+  apply('before-load')
+  state.phase = 'load'
+  await artifacts.load()
+  captures.push(tally.captures)
+  apply('between')
+  state.phase = 'adapter'
+  await artifacts.adapter()
+  captures.push(tally.captures)
+  apply('before-close')
+  state.phase = 'verify'
+  artifacts.verify()
+  captures.push(tally.captures)
+  return {}
+ } catch (error) {
+  return { phase: state.phase, error: { type: error.constructor.name, code: error.code, message: error.message } }
+ }
+})()
+console.log(JSON.stringify({ ...outcome, evaluated: readdirSync(${JSON.stringify(markers)}).sort(), captures }))
+`,
+	)
+	return { scratch, options, runtime: join(scratch.path, 'runtime'), worker }
+}
+
+/** Runs one opening of a written fixture in a fresh process.
+ * @param fixture - The fixture `writeStudyArtifactOpening` wrote.
+ * @param point - The drift point the child applies the drift at; Default: no drift.
+ * @param drift - The drifting file class; Default: no drift.
+ * @returns The opening's outcome the child printed.
+ * @throws Error - Thrown when the child exits nonzero or prints no outcome.
+ */
+export function driveStudyArtifactOpening(
+	fixture: StudyArtifactOpeningFixture,
+	point?: StudyArtifactDriftPoint,
+	drift?: StudyArtifactDrift,
+): StudyArtifactOpeningResult {
+	const change =
+		point === undefined || drift === undefined
+			? {}
+			: {
+					point: point.point,
+					path: join(fixture.scratch.path, ...drift.path.split('/')),
+					content: drift.content,
+				}
+	const child = spawnSync(process.execPath, [fixture.worker, JSON.stringify(change)], {
+		encoding: 'utf8',
+		timeout: 30000,
+	})
+	if (child.status !== 0) throw new Error(`Opening child failed: ${child.stderr}`)
+	const value = parseJSON(child.stdout.trim().split('\n').at(-1) ?? '')
+	if (
+		!isRecord(value) ||
+		!isArray(value.evaluated) ||
+		!value.evaluated.every(isString) ||
+		!isArray(value.captures) ||
+		!value.captures.every(isInteger)
+	)
+		throw new Error(`Opening child printed no outcome: ${child.stdout}`)
+	const error = value.error
+	const refusal =
+		isRecord(error) && isString(error.type) && isString(error.code) && isString(error.message)
+			? Object.freeze({ type: error.type, code: error.code, message: error.message })
+			: undefined
+	if (error !== undefined && (refusal === undefined || !isString(value.phase)))
+		throw new Error(`Opening child printed a malformed refusal: ${child.stdout}`)
+	return Object.freeze({
+		phase: isString(value.phase) ? value.phase : undefined,
+		error: refusal,
+		evaluated: Object.freeze(value.evaluated.filter(isString)),
+		captures: Object.freeze(value.captures.filter(isInteger)),
+	})
+}
+
+/** Declares one native execution population a bench reads: its name, the trial population, and the work each goal does. */
+export interface StudyBenchPopulation {
+	readonly name: string
+	readonly arms: number
+	readonly scenarios: number
+	readonly repetitions: number
+	readonly goals: number
+	/** Counts the model requests per goal; each appends a dispatch, a wire, and a context row. */
+	readonly requests: number
+	/** Counts the bytes a goal's checkpoint row grows by; 0 writes no checkpoint. */
+	readonly checkpoint: number
+}
+
+/** Lists the native execution populations of the artifact-capture bench: spawn cost alone, and the realistic trial shape. */
+export const STUDY_BENCH_POPULATIONS: readonly StudyBenchPopulation[] = Object.freeze([
+	Object.freeze({
+		name: 'overhead-workers-bare',
+		arms: 2,
+		scenarios: 1,
+		repetitions: 4,
+		goals: 1,
+		requests: 0,
+		checkpoint: 0,
+	}),
+	Object.freeze({
+		name: 'native-real-t6',
+		arms: 3,
+		scenarios: 2,
+		repetitions: 1,
+		goals: 24,
+		requests: 4,
+		checkpoint: 10240,
+	}),
+])
+
+/** Lists a package root and every package root its runtime dependencies resolve to, sorted.
+ * @param root - The canonical package root whose `dependencies` the walk follows.
+ * @returns The canonical roots of the runtime forest.
+ */
+export function collectStudyForest(root: string): readonly string[] {
+	const visited = new Set<string>()
+	const pending = [root]
+	for (const next of pending) {
+		if (visited.has(next)) continue
+		visited.add(next)
+		const manifest = join(next, 'package.json')
+		const value = parseJSON(readFileSync(manifest, 'utf8'))
+		const dependencies = isRecord(value) && isRecord(value.dependencies) ? value.dependencies : {}
+		const resolver = createRequire(manifest)
+		pending.push(
+			...Object.keys(dependencies).map((name) =>
+				dirname(realpathSync(resolver.resolve(`${name}/package.json`))),
+			),
+		)
+	}
+	return [...visited].sort()
+}
+
+/** Writes a consumer workspace whose strip-only adapter appends each goal's request and checkpoint rows, admitting the runtime forest.
+ * @param scratch - The owned temporary workspace.
+ * @param population - The trial population and the work each goal does.
+ * @param roots - The admitted package roots, which hold the agent entry.
+ * @param agent - The built agent and subject entry.
+ */
+export function writeStudyBenchConsumer(
+	scratch: ScratchInterface,
+	population: StudyBenchPopulation,
+	roots: readonly string[],
+	agent: string,
+): void {
+	const arms = [...Array(population.arms).keys()].map((index) => `arm${String(index + 1)}`)
+	const scenarios = [...Array(population.scenarios).keys()].map((scenario) => ({
+		id: `scenario${String(scenario + 1)}`,
+		goals: [...Array(population.goals).keys()].map((goal) => ({
+			id: `goal${String(goal + 1)}`,
+			input: { prompt: `Recall the fact recorded for item ${String(goal + 1)}. `.repeat(6) },
+		})),
+	}))
+	const trials = population.arms * population.scenarios * population.repetitions
+	const calls = Math.max(1, population.requests)
+	const allowance = 65536 * (calls + 1) + 2 * population.checkpoint * population.goals
+	const trial = allowance * population.goals
+	scratch.write(
+		'studies/census/study.json',
+		JSON.stringify({
+			name: 'census',
+			version: '1',
+			question: 'Does the remembered fact survive the session?',
+			purpose: 'capacity',
+			driver: 'census',
+			arms,
+			scenarios: scenarios.map((scenario) => scenario.id),
+			order: [...Array(population.repetitions).keys()].map((repetition) =>
+				arms.map((_arm, index) => arms[(index + repetition) % arms.length]),
+			),
+			retries: 0,
+			rubric: 'rubric.json',
+		}),
+	)
+	scratch.write(
+		'studies/census/rubric.json',
+		JSON.stringify({
+			version: '1',
+			criteria: scenarios.flatMap((scenario) =>
+				scenario.goals.map((entry) => ({
+					id: `${scenario.id}-${entry.id}`,
+					scenario: scenario.id,
+					goal: entry.id,
+					method: 'state',
+					critical: true,
+					assertion: { equals: `answer ${entry.id}` },
+				})),
+			),
+		}),
+	)
+	for (const scenario of scenarios)
+		scratch.write(`studies/census/scenarios/${scenario.id}.json`, JSON.stringify(scenario))
+	scratch.write(
+		'studies/census/profiles/local.json',
+		JSON.stringify({
+			...buildStudyProfile(),
+			agent,
+			subject: agent,
+			roots,
+			room: { context: 65536, output: 512, safety: 512, think: false },
+			settings: { requests: population.requests, checkpoint: population.checkpoint },
+			bounds: {
+				request: { duration: 60000, calls: 1, tokens: 8192, bytes: 65536 },
+				goal: { duration: 600000, calls, tokens: 8192 * calls, bytes: allowance },
+				trial: {
+					duration: 3600000,
+					calls: calls * population.goals,
+					tokens: 8192 * calls * population.goals,
+					bytes: trial,
+				},
+				series: {
+					duration: 86400000,
+					calls: calls * population.goals * trials,
+					tokens: 8192 * calls * population.goals * trials,
+					bytes: trial * trials * 2 + 16 * 1048576,
+				},
+			},
+		}),
+	)
+	scratch.write(
+		'studies/census/index.ts',
+		`export function createStudyAdapter() { return {
+ validate() {},
+ driver(options) {
+  const requests = options.profile.settings?.requests ?? 0
+  const checkpoint = options.profile.settings?.checkpoint ?? 0
+  return { async open() { const state = { ordinal: 1 }; return {
+   async execute(goal, context) {
+    const index = Number(goal.id.replace(/\\D+/gu, '')) - 1
+    for (let request = 0; request < requests; request++) {
+     const ticket = await context.meter.admit({ role: 'agent', tokens: 8192, bytes: 65536 })
+     await context.evidence.append({ event: 'dispatch', goal: goal.id, value: { role: 'agent', path: '/api/chat', ordinal: state.ordinal, bytes: 18432 } })
+     await context.evidence.append({ event: 'wire', goal: goal.id, value: { role: 'agent', path: '/api/chat', ordinal: state.ordinal, prompt: 4096 + state.ordinal, completion: 212, bytes: 61440, elapsed: 1830 } })
+     await context.evidence.append({ event: 'context', goal: goal.id, value: { ordinal: state.ordinal, messages: 12 + state.ordinal, roles: [{ role: 'system', tokens: 610 }, { role: 'user', tokens: 1450 }, { role: 'assistant', tokens: 1720 }] } })
+     ticket.finish({ role: 'agent', calls: 1, tokens: 4308, bytes: 61440, duration: 1830 })
+     state.ordinal += 1
+    }
+    if (checkpoint > 0) await context.evidence.append({ event: 'checkpoint', goal: goal.id, value: { messages: Array.from({ length: Math.max(1, Math.round((checkpoint * (index + 1)) / 480)) }, (_, item) => ({ role: item % 2 === 0 ? 'user' : 'assistant', content: ('Message ' + item + ' keeps the recorded fact and its surrounding context. ').repeat(5) })) } })
+    await context.evidence.append({ event: 'answer', goal: goal.id, value: 'answer ' + goal.id })
+    return { value: 'answer ' + goal.id, partial: false }
+   },
+   async close() {},
+  } } }
+ },
+ grade() { return [] },
+} }
 `,
 	)
 }

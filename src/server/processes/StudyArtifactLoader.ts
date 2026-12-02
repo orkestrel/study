@@ -69,21 +69,22 @@ export class StudyArtifactLoader {
 		const roots = [...new Set([...profile.roots, instrument])]
 		validateStudyRuntime(instrument, roots)
 		const source = { root: dirname(this.#options.adapter), entry: this.#options.adapter }
-		this.#instrument = new ArtifactLoader({ entries: [], roots, source, instrument })
+		// Without a closure one loader serves both inventories, because a capture never reads its entries.
+		const selected = new ArtifactLoader({
+			entries: closure === undefined ? collectStudyEntries(profile) : [],
+			roots,
+			source,
+			instrument,
+		})
+		this.#instrument = closure === undefined ? undefined : selected
 		const entry = hashStudyBytes(await readStudyBytes(this.#options.entry, STUDY_CUSTODY_BYTES))
 		this.#entry = entry
-		this.#loader = new ArtifactLoader(
-			closure === undefined
-				? {
-						entries: collectStudyEntries(profile),
-						roots,
-						source,
-						instrument,
-					}
-				: closure.closure.options,
-		)
+		this.#loader = closure === undefined ? selected : new ArtifactLoader(closure.closure.options)
 		const inventory = this.#loader.inspect()
-		const code = this.#instrument.inspect()
+		const code =
+			this.#instrument === undefined
+				? { ...inventory, entries: [this.#options.adapter] }
+				: this.#instrument.inspect()
 		this.#identity = Object.freeze({
 			runtime: computeArtifactRuntimeDigest(code),
 			content: computeArtifactContentDigest({ ...code, entries: inventory.entries }, entry),
@@ -95,14 +96,15 @@ export class StudyArtifactLoader {
 					: computeStudyBundleDigest(code, profile.provider.entry),
 			instrument: computeStudyInstrumentDigest(entry, code),
 		})
-		this.verify()
+		if (closure === undefined) this.#check()
+		else this.verify()
 		return this.#identity
 	}
 	/** Loads the adapter from the trial inventory.
 	 * @returns The complete consumer adapter.
 	 */
 	async adapter(): Promise<StudyAdapterInterface> {
-		await this.inspect()
+		await this.#prepare()
 		if (this.#loader === undefined)
 			throw new StudyError('CONFIG', 'Artifact inspection is required')
 		return readStudyAdapter(await this.#loader.load(this.#options.adapter))
@@ -111,7 +113,7 @@ export class StudyArtifactLoader {
 	 * @returns The agent, subject and optional provider; a shared entry loads once and keeps each role.
 	 */
 	async load(): Promise<StudyArtifactModule> {
-		await this.inspect()
+		await this.#prepare()
 		if (this.#loader === undefined)
 			throw new StudyError('CONFIG', 'Artifact inspection is required')
 		const profile = this.#options.profile
@@ -129,13 +131,24 @@ export class StudyArtifactLoader {
 	}
 	/** Refuses instrument and inventory drift after inspection. */
 	verify(): void {
-		if (this.#loader === undefined || this.#instrument === undefined)
+		if (this.#loader === undefined)
 			throw new StudyError('CONFIG', 'Artifact inspection is required')
-		if (hashStudyBytes(readFileSync(this.#options.entry)) !== this.#entry)
-			throw new StudyError('FAULT', 'Study instrument bytes drifted')
+		this.#check()
 		this.#loader.verify()
-		this.#instrument.verify()
+		this.#instrument?.verify()
 		if (this.#options.closure !== undefined)
 			verifyArtifactClosure(this.#options.closure.closure, true)
+	}
+
+	// Inspects once; after that, without a closure, rechecks only the instrument entry, because the following load verifies the forest before it imports.
+	async #prepare(): Promise<void> {
+		if (this.#options.closure !== undefined || this.#identity === undefined) await this.inspect()
+		else this.#check()
+	}
+
+	// Refuses instrument entry bytes that differ from the inspected digest.
+	#check(): void {
+		if (hashStudyBytes(readFileSync(this.#options.entry)) !== this.#entry)
+			throw new StudyError('FAULT', 'Study instrument bytes drifted')
 	}
 }
