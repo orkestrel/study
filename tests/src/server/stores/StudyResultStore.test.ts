@@ -742,6 +742,11 @@ describe('StudyResultStore', () => {
 			await writeFile(lockPath, encodeStudyJSON({ pid: process.pid }))
 			await expect(new StudyResultStore({ directory, manifest }).resume()).rejects.toMatchObject({
 				code: 'CUSTODY',
+				message: expect.stringContaining(lockPath),
+			})
+			await expect(new StudyResultStore({ directory, manifest }).resume()).rejects.toMatchObject({
+				code: 'CUSTODY',
+				message: expect.stringContaining(String(process.pid)),
 			})
 			expect(readdirSync(join(directory, 'execution', 'trials'))).toEqual([trial0.id, trial1.id])
 			await rm(lockPath)
@@ -757,14 +762,39 @@ describe('StudyResultStore', () => {
 			const exited = spawnSync(process.execPath, ['-e', 'process.exit(0)'], { windowsHide: true })
 			if (!exited.pid) throw new Error('Expected exited child PID')
 			await writeFile(lockPath, encodeStudyJSON({ pid: exited.pid }))
+			const concurrentA = new StudyResultStore({ directory, manifest })
+			const concurrentB = new StudyResultStore({ directory, manifest })
+			const [outcomeA, outcomeB] = await Promise.allSettled([
+				concurrentA.resume(),
+				concurrentB.resume(),
+			])
+			expect(outcomeA.status).toBe('fulfilled')
+			if (outcomeB.status !== 'rejected') throw new Error('Expected concurrent lock rejection')
+			expect(outcomeB.reason).toMatchObject({
+				code: 'CUSTODY',
+				message: expect.stringContaining(lockPath),
+			})
+			await concurrentA.close()
+			await concurrentB.close()
+
 			const store2 = new StudyResultStore({ directory, manifest })
 			const recovered = await store2.resume()
 			expect(recovered.map((attempt) => attempt.trial.id)).toEqual([trial0.id])
 			expect(readdirSync(join(directory, 'execution', 'trials'))).toEqual([trial0.id])
-			const sinkRetry = await store2.start(trial1)
+			await writeFile(
+				lockPath,
+				encodeStudyJSON({ pid: process.pid, nonce: 'foreign-writer-nonce' }),
+			)
+			await store2.close()
+			expect(await readFile(lockPath, 'utf8')).toContain('foreign-writer-nonce')
+			await rm(lockPath)
+
+			const store3 = new StudyResultStore({ directory, manifest })
+			await store3.resume()
+			const sinkRetry = await store3.start(trial1)
 			await sinkRetry.append({ event: 'saved', goal: 'write', value: 'done' })
-			await store2.finish(buildCustodyAttempt(manifest, trial1))
-			await store2.seal()
+			await store3.finish(buildCustodyAttempt(manifest, trial1))
+			await store3.seal()
 			expect((await readStudyResult(directory)).status).toBe('sealed')
 		} finally {
 			scratch.destroy()

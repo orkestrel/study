@@ -165,8 +165,6 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 			throw new StudyError('CONFIG', '--extend and --replay are mutually exclusive. ' + usage)
 		if (resume !== undefined && out !== undefined)
 			throw new StudyError('CONFIG', '--resume and --out are mutually exclusive. ' + usage)
-		if (resume !== undefined && extend !== undefined)
-			throw new StudyError('CONFIG', '--resume and --extend are mutually exclusive. ' + usage)
 		if (extend !== undefined && !isAbsolute(extend)) resolveStudyPath(resolve('.'), extend)
 		if (resume !== undefined && !isAbsolute(resume)) {
 			try {

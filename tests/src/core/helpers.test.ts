@@ -41,8 +41,10 @@ import {
 	STUDY_WAGER_ALPHA,
 	STUDY_WAGER_RATE,
 	STUDY_WAGER_START,
+	STUDY_WAGER_TOLERANCE,
 } from '../../../src/core/constants.js'
-import { advanceStudyWager } from '../../../src/core/helpers.js'
+import { advanceStudyWager, snapshotStudyRecord } from '../../../src/core/helpers.js'
+import { isStudyWagerOptions } from '../../../src/core/validators.js'
 
 describe('Study core helpers', () => {
 	it('omits undefined entries in order and keeps falsy declared values', () => {
@@ -776,6 +778,20 @@ describe('advanceStudyWager', () => {
 			[STUDY_WAGER_START, true, { alpha: 1 }],
 			[throwing, true, undefined],
 		] as const
+		expect(STUDY_WAGER_TOLERANCE).toBe(0.000001)
+		expect(snapshotStudyRecord(undefined, isStudyWagerOptions, 'bad options')).toBeUndefined()
+		expect(
+			snapshotStudyRecord({ rate: 0.5, alpha: 0.05 }, isStudyWagerOptions, 'bad options'),
+		).toEqual({
+			rate: 0.5,
+			alpha: 0.05,
+		})
+		for (const bad of [null, 'bad', [], throwing, { alpha: 1 }]) {
+			expect(() => snapshotStudyRecord(bad, isStudyWagerOptions, 'bad options')).toThrow(StudyError)
+			expect(() => snapshotStudyRecord(bad, isStudyWagerOptions, 'bad options')).toThrow(
+				'bad options',
+			)
+		}
 		for (const [wager, observation, options] of badCases) {
 			expect(() => advanceStudyWager(wager, observation, options)).toThrow(StudyError)
 			expect(() => advanceStudyWager(wager, observation, options)).toThrow(

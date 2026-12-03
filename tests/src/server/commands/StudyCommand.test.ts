@@ -2935,6 +2935,190 @@ export function createStudyAdapter() {
 			expect(fixture.scratch.has('tmp/studies/replay-paused/seal.json')).toBe(true)
 			expect(fixture.scratch.has('tmp/replay-trace.ndjson')).toBe(true)
 			expect(fixture.server.requests.length).toBe(beforeOffline)
+
+			const keyedRoles = ['agent', 'judge', 'triage', 'metadata'].filter((role) =>
+				history0.exchanges.some(({ attempt }) => attempt.role === role),
+			)
+			const beforeKeyed = fixture.server.requests.length
+			const keyedPaused = await install.execute([
+				'execute',
+				'assessment',
+				'--out',
+				'tmp/studies/keyed-paused',
+				'--replay',
+				twoTrialSource,
+				'--roles',
+				JSON.stringify(keyedRoles),
+				'--offline',
+				'true',
+				'--trace',
+				'tmp/keyed-trace.ndjson',
+				'--budget',
+				'1',
+			])
+			expect({
+				code: keyedPaused.code,
+				output: keyedPaused.code === 0 ? '' : keyedPaused.stdout + keyedPaused.stderr,
+			}).toEqual({ code: 0, output: '' })
+			const keyedPausedOut = JSON.parse(keyedPaused.stdout)
+			expect(keyedPausedOut).toMatchObject({
+				command: 'execute',
+				status: 'budget-exhausted',
+				completed: 1,
+				pending: 1,
+				remaining: [trial1.id],
+			})
+			expect(keyedPausedOut.next).toEqual(
+				expect.arrayContaining([
+					'execute',
+					'assessment',
+					'--expected',
+					keyedPausedOut.fingerprint,
+					'--replay',
+					twoTrialSource,
+					'--roles',
+					JSON.stringify(keyedRoles),
+					'--offline',
+					'true',
+					'--trace',
+					join(fixture.scratch.path, 'tmp/keyed-trace.ndjson'),
+					'--resume',
+					keyedPausedOut.path,
+					'--budget',
+					'1',
+				]),
+			)
+			const keyedResumed = await install.execute(keyedPausedOut.next)
+			expect({
+				code: keyedResumed.code,
+				output: keyedResumed.code === 0 ? '' : keyedResumed.stdout + keyedResumed.stderr,
+			}).toEqual({ code: 0, output: '' })
+			expect(JSON.parse(keyedResumed.stdout)).toMatchObject({
+				command: 'execute',
+				status: 'completed',
+				result: keyedPausedOut.result,
+				path: keyedPausedOut.path,
+			})
+			expect(fixture.scratch.has('tmp/studies/keyed-paused/seal.json')).toBe(true)
+			expect(fixture.scratch.has('tmp/keyed-trace.ndjson')).toBe(true)
+			expect(fixture.server.requests.length).toBe(beforeKeyed)
+		} finally {
+			await fixture.close()
+		}
+	}, 120000)
+
+	it('emits --extend and --resume in next so printed argv resumes a paused continuation cleanly', async () => {
+		const fixture = await createStudyReplayFixture(false, false)
+		try {
+			const definition = parseJSON(fixture.scratch.read('studies/assessment/study.json') ?? '')
+			const rawProfile = parseJSON(fixture.scratch.read('studies/files/profiles/local.json') ?? '')
+			const scenario = parseJSON(fixture.scratch.read('studies/files/scenarios/first.json') ?? '')
+			const rubric = parseJSON(fixture.scratch.read('studies/assessment/rubric.json') ?? '')
+			if (
+				!isRecord(definition) ||
+				!isRecord(rawProfile) ||
+				!isRecord(rawProfile.bounds) ||
+				!isRecord(rawProfile.bounds.series) ||
+				typeof rawProfile.bounds.series.bytes !== 'number' ||
+				!isRecord(scenario) ||
+				!isArray(scenario.goals) ||
+				!isRecord(scenario.goals[0]) ||
+				!isRecord(rubric) ||
+				!isArray(rubric.criteria)
+			)
+				throw new Error('Expected continuation test fixture definitions')
+			const firstGoal = scenario.goals[0]
+			const fullScenarioText = JSON.stringify(scenario)
+			const fullRubricText = JSON.stringify(rubric)
+			fixture.scratch.write(
+				'studies/files/profiles/local.json',
+				JSON.stringify({
+					...rawProfile,
+					record: { bytes: 131072, calls: 6, duration: 30000 },
+					bounds: {
+						...rawProfile.bounds,
+						series: {
+							...rawProfile.bounds.series,
+							bytes: rawProfile.bounds.series.bytes * 4,
+						},
+					},
+				}),
+			)
+			fixture.scratch.write(
+				'studies/assessment/study.json',
+				JSON.stringify({ ...definition, order: [['small'], ['small']] }),
+			)
+			fixture.scratch.write(
+				'studies/files/scenarios/first.json',
+				JSON.stringify({ ...scenario, goals: [firstGoal] }),
+			)
+			fixture.scratch.write(
+				'studies/assessment/rubric.json',
+				JSON.stringify({
+					...rubric,
+					criteria: rubric.criteria.filter(
+						(criterion) => isRecord(criterion) && criterion.goal === firstGoal.id,
+					),
+				}),
+			)
+			const install = new StudyInstall({ root: fixture.scratch.path, entry: fixture.entry })
+			const ancestorDir = join(fixture.scratch.path, 'extend-ancestor')
+			const ancestorRun = await install.execute(['execute', 'assessment', '--out', ancestorDir])
+			expect({
+				code: ancestorRun.code,
+				output: ancestorRun.code === 0 ? '' : ancestorRun.stdout + ancestorRun.stderr,
+			}).toEqual({ code: 0, output: '' })
+
+			fixture.scratch.write('studies/files/scenarios/first.json', fullScenarioText)
+			fixture.scratch.write('studies/assessment/rubric.json', fullRubricText)
+			const paused = await install.execute([
+				'execute',
+				'assessment',
+				'--extend',
+				ancestorDir,
+				'--out',
+				'tmp/studies/extend-paused',
+				'--budget',
+				'1',
+			])
+			expect({
+				code: paused.code,
+				output: paused.code === 0 ? '' : paused.stdout + paused.stderr,
+			}).toEqual({ code: 0, output: '' })
+			const pausedOut = JSON.parse(paused.stdout)
+			expect(pausedOut).toMatchObject({
+				command: 'execute',
+				status: 'budget-exhausted',
+				completed: 1,
+				pending: 1,
+			})
+			expect(pausedOut.next).toEqual(
+				expect.arrayContaining([
+					'execute',
+					'assessment',
+					'--expected',
+					pausedOut.fingerprint,
+					'--extend',
+					ancestorDir,
+					'--resume',
+					pausedOut.path,
+					'--budget',
+					'1',
+				]),
+			)
+
+			const resumed = await install.execute(pausedOut.next)
+			expect({
+				code: resumed.code,
+				output: resumed.code === 0 ? '' : resumed.stdout + resumed.stderr,
+			}).toEqual({ code: 0, output: '' })
+			expect(JSON.parse(resumed.stdout)).toMatchObject({
+				command: 'execute',
+				status: 'completed',
+				result: pausedOut.result,
+				path: pausedOut.path,
+			})
+			expect((await readStudyResult(pausedOut.path)).status).toBe('sealed')
 		} finally {
 			await fixture.close()
 		}

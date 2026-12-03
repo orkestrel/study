@@ -557,8 +557,31 @@ export function computeStudyScores(
 }
 
 /**
+ * Copies own enumerable properties of an untrusted record once, failing closed on invalid input or throwing accessors.
+ * @param value - The untrusted record candidate, or `undefined`.
+ * @param guard - Type guard validating the shallow record copy when `value` is defined.
+ * @param message - Diagnostic attached to `StudyError('CONFIG', ...)` when a defined value fails reading or validation.
+ * @returns The validated shallow object copy, or `undefined` when `value === undefined`.
+ * @example
+ * ```ts
+ * snapshotStudyRecord({ rate: 0.5, alpha: 0.05 }, isStudyWagerOptions, 'invalid') // { rate: 0.5, alpha: 0.05 }
+ * ```
+ */
+export function snapshotStudyRecord<T extends object>(
+	value: unknown,
+	guard: (candidate: unknown) => candidate is T,
+	message: string,
+): T | undefined {
+	if (value === undefined) return undefined
+	const outcome = attempt(() => (isRecord(value) ? { ...value } : undefined))
+	const copy = outcome.success ? outcome.value : undefined
+	if (!guard(copy)) throw new StudyError('CONFIG', message)
+	return copy
+}
+
+/**
  * Advances a nonnegative anytime sequential betting e-process using Krichevsky-Trofimov plug-in Kelly sizing and Ville's stop criterion.
- * @param wager - The current e-process state.
+ * @param wager - Current e-process state (`STUDY_WAGER_START` initially).
  * @param observation - One newly observed outcome as a boolean or bounded value in `[0, 1]`.
  * @param options - Optional null rate and anytime Type-I error bound `alpha`. Default: `rate` defaults to `STUDY_WAGER_RATE` (`0.5`), `alpha` defaults to `STUDY_WAGER_ALPHA` (`0.05`).
  * @returns The updated frozen wager state, or the held stopped state after `wealth >= 1 / alpha`.
@@ -575,21 +598,23 @@ export function advanceStudyWager(
 	observation: boolean | number,
 	options?: StudyWagerOptions,
 ): StudyWager {
-	const wagerOutcome = attempt(() => (isRecord(wager) ? { ...wager } : undefined))
-	const wagerSnapshot = wagerOutcome.success ? wagerOutcome.value : undefined
-	if (!isStudyWager(wagerSnapshot))
+	const wagerSnapshot = snapshotStudyRecord(
+		wager,
+		isStudyWager,
+		'Study wager must be a valid StudyWager state',
+	)
+	if (wagerSnapshot === undefined)
 		throw new StudyError('CONFIG', 'Study wager must be a valid StudyWager state')
 	if (
 		!isBoolean(observation) &&
 		(!isFiniteNumber(observation) || observation < 0 || observation > 1)
 	)
 		throw new StudyError('CONFIG', 'Study wager observation must be a boolean or number in [0, 1]')
-	const optionsOutcome = attempt(() =>
-		options === undefined ? undefined : isRecord(options) ? { ...options } : false,
+	const optionsSnapshot = snapshotStudyRecord(
+		options,
+		isStudyWagerOptions,
+		'Study wager options require rate and alpha in (0, 1)',
 	)
-	const optionsSnapshot = optionsOutcome.success ? optionsOutcome.value : false
-	if (optionsSnapshot !== undefined && !isStudyWagerOptions(optionsSnapshot))
-		throw new StudyError('CONFIG', 'Study wager options require rate and alpha in (0, 1)')
 	if (wagerSnapshot.stopped) return Object.freeze(wagerSnapshot)
 	const rate = optionsSnapshot?.rate ?? STUDY_WAGER_RATE
 	const alpha = optionsSnapshot?.alpha ?? STUDY_WAGER_ALPHA

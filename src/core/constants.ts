@@ -60,6 +60,9 @@ export const STUDY_WAGER_ALPHA = 0.05
 /** Sets the default null rate in `(0, 1)` used when an e-process wager omits `rate`. */
 export const STUDY_WAGER_RATE = 0.5
 
+/** Bounds allowable drift between log wealth and accumulated log evidence in a study wager state. */
+export const STUDY_WAGER_TOLERANCE = 0.000001
+
 /** Holds the start state of a sequential betting e-process with zero observations and unit wealth. */
 export const STUDY_WAGER_START: StudyWager = Object.freeze({
 	observations: 0,

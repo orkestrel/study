@@ -42,7 +42,7 @@ export interface StudySystemOnePolicy {
 	readonly tokens: number
 }
 
-/** Holds the structural envelope of a System One response prior to answer inspection. */
+/** Holds the structural envelope of an Ollama Responses wire format payload prior to answer inspection (wire `input_tokens` and `output_tokens` preserve the upstream JSON snake_case field names). */
 export interface StudySystemOneResponse {
 	readonly model?: string
 	readonly answers: Readonly<Record<string, unknown>>

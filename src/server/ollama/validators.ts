@@ -6,7 +6,7 @@ import type {
 	StudySystemOnePolicy,
 	StudySystemOneResponse,
 } from './types.js'
-import { holds, isBoolean, isFiniteNumber, isNumber, isRecord, isString } from '@orkestrel/contract'
+import { holds, isBoolean, isNumber, isRecord, isString } from '@orkestrel/contract'
 import { STUDY_NAME } from '@src/core'
 import { hashStudyBytes } from '../helpers.js'
 
@@ -98,7 +98,7 @@ export function isStudySystemOnePolicy(value: unknown): value is StudySystemOneP
 	)
 }
 
-/** Checks whether a value conforms to the System One response envelope with optional model and nonnegative finite or null token counts.
+/** Checks whether a value conforms to the Ollama Responses wire System One envelope with optional model and nonnegative safe integer or null token counts.
  * @param value - The untrusted System One response candidate.
  * @returns True if the envelope carries record answers and valid optional model and usage fields; false otherwise.
  * @example
@@ -117,10 +117,10 @@ export function isStudySystemOneResponse(value: unknown): value is StudySystemOn
 		return (
 			(inputTokens === undefined ||
 				inputTokens === null ||
-				(isFiniteNumber(inputTokens) && inputTokens >= 0)) &&
+				(isNumber(inputTokens) && Number.isSafeInteger(inputTokens) && inputTokens >= 0)) &&
 			(outputTokens === undefined ||
 				outputTokens === null ||
-				(isFiniteNumber(outputTokens) && outputTokens >= 0))
+				(isNumber(outputTokens) && Number.isSafeInteger(outputTokens) && outputTokens >= 0))
 		)
 	})
 }

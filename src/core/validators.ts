@@ -48,6 +48,7 @@ import {
 	STUDY_NAME,
 	STUDY_ROLES,
 	STUDY_TRIALS,
+	STUDY_WAGER_TOLERANCE,
 } from './constants.js'
 import { matchesStudyKeys } from './helpers.js'
 
@@ -829,7 +830,7 @@ export function isStudyWager(value: unknown): value is StudyWager {
 			isFiniteNumber(wealth) &&
 			wealth > 0 &&
 			isFiniteNumber(evidence) &&
-			Math.abs(Math.log(wealth) - evidence) <= 1e-6 &&
+			Math.abs(Math.log(wealth) - evidence) <= STUDY_WAGER_TOLERANCE &&
 			(observations > 0 || (events === 0 && wealth === 1 && evidence === 0 && !stopped)) &&
 			isBoolean(stopped)
 		)

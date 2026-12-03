@@ -26,7 +26,7 @@ describe('Ollama declaration guards', () => {
 		expect(isStudySystemOnePolicy(buildOllamaStep().policy)).toBe(false)
 	})
 
-	it('validates System One response envelopes structurally with finite or null optional usage', () => {
+	it('validates System One response envelopes structurally with safe integer or null optional usage', () => {
 		expect(isStudySystemOneResponse({ answers: {} })).toBe(true)
 		expect(
 			isStudySystemOneResponse({
@@ -53,7 +53,10 @@ describe('Ollama declaration guards', () => {
 			{ answers: {}, usage: [] },
 			{ answers: {}, usage: { input_tokens: '12' } },
 			{ answers: {}, usage: { input_tokens: -1 } },
+			{ answers: {}, usage: { input_tokens: 1.5 } },
 			{ answers: {}, usage: { output_tokens: -0.5 } },
+			{ answers: {}, usage: { output_tokens: 2.25 } },
+			{ answers: {}, usage: { input_tokens: Number.MAX_SAFE_INTEGER + 1 } },
 			{ answers: {}, usage: { input_tokens: Number.NaN } },
 			{ answers: {}, usage: { output_tokens: Number.POSITIVE_INFINITY } },
 		])

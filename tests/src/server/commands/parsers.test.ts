@@ -489,7 +489,7 @@ describe('keyed replay arguments', () => {
 				message: expect.stringContaining('mutually exclusive'),
 			}),
 		)
-		expect(() =>
+		expect(
 			parseStudyArguments([
 				'execute',
 				'files',
@@ -498,12 +498,11 @@ describe('keyed replay arguments', () => {
 				'--resume',
 				'tmp/studies/two',
 			]),
-		).toThrow(
-			expect.objectContaining({
-				code: 'CONFIG',
-				message: expect.stringContaining('mutually exclusive'),
-			}),
-		)
+		).toMatchObject({
+			command: 'execute',
+			extend: 'tmp/studies/one',
+			resume: 'tmp/studies/two',
+		})
 		expect(() => parseStudyArguments(['execute', 'files', '--resume', '../outside'])).toThrow(
 			expect.objectContaining({
 				code: 'CONFIG',

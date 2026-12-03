@@ -395,7 +395,7 @@ describe('readStudyOllamaTerminal', () => {
 		).toThrow('Ollama error: model failed')
 	})
 
-	it('reads triage envelopes without runtime agent imports and refuses invalid model or negative or nonfinite usage', () => {
+	it('reads triage envelopes without runtime agent imports and refuses invalid model or non-integer usage', () => {
 		const triageRequest = { ...agentRequest, role: 'triage' as const, path: '/v1/systemone' }
 		expect(
 			readStudyOllamaTerminal(
@@ -413,6 +413,8 @@ describe('readStudyOllamaTerminal', () => {
 			{ model: 'other', answers: {} },
 			{ model: 'model' },
 			{ answers: {}, usage: { input_tokens: -1, output_tokens: 3 } },
+			{ answers: {}, usage: { input_tokens: 1.5, output_tokens: 3 } },
+			{ answers: {}, usage: { output_tokens: 2.5 } },
 			{ answers: {}, usage: { output_tokens: -0.5 } },
 			{ answers: {}, usage: { input_tokens: Number.NaN } },
 			{ answers: {}, usage: { output_tokens: Number.POSITIVE_INFINITY } },

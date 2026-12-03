@@ -688,6 +688,7 @@ export class StudyCommand {
 									...(preparation.closure === undefined
 										? []
 										: ['--closure', preparation.closure.closure.destination]),
+									...(continuation === undefined ? [] : ['--extend', continuation.replay.result]),
 									...(replayed === undefined
 										? []
 										: [

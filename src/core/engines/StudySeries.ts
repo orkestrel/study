@@ -27,7 +27,12 @@ import {
 } from '@orkestrel/contract'
 import { STUDY_WAGER_ALPHA, STUDY_WAGER_START } from '../constants.js'
 import { isStudyError, StudyError } from '../errors.js'
-import { advanceStudyWager, buildStudySchedule, filterStudySchedule } from '../helpers.js'
+import {
+	advanceStudyWager,
+	buildStudySchedule,
+	filterStudySchedule,
+	snapshotStudyRecord,
+} from '../helpers.js'
 import {
 	isStudyAllowance,
 	isStudyProduct,
@@ -88,50 +93,40 @@ export class StudySeries {
 			canonicalStringify(expected) !== canonicalStringify(manifest.schedule)
 		)
 			throw new StudyError('CONFIG', 'Study manifest schedule or bounds are invalid')
-		const budgetSnapshot = attempt(() =>
-			this.#options.budget === undefined
-				? undefined
-				: isRecord(this.#options.budget)
-					? { ...this.#options.budget }
-					: false,
+		const budget = snapshotStudyRecord(
+			this.#options.budget,
+			isStudySeriesBudget,
+			'Study series budget is invalid',
 		)
-		if (!budgetSnapshot.success || budgetSnapshot.value === false)
-			throw new StudyError('CONFIG', 'Study series budget is invalid')
-		const budget: unknown = budgetSnapshot.value
-		if (budget !== undefined && !isStudySeriesBudget(budget))
-			throw new StudyError('CONFIG', 'Study series budget is invalid')
-		const wagerInput = this.#options.wager
-		if (
-			wagerInput !== undefined &&
-			(!isRecord(wagerInput) ||
-				typeof wagerInput.observe !== 'function' ||
-				(wagerInput.notify !== undefined && typeof wagerInput.notify !== 'function'))
+		const wagerOutcome = attempt(() => {
+			const input = this.#options.wager
+			if (input === undefined) return undefined
+			if (
+				!isRecord(input) ||
+				typeof input.observe !== 'function' ||
+				(input.notify !== undefined && typeof input.notify !== 'function')
+			)
+				throw new StudyError('CONFIG', 'Study wager configuration is invalid')
+			return {
+				observe: input.observe,
+				notify: input.notify,
+				options: input.options,
+				initial: input.initial,
+			}
+		})
+		if (!wagerOutcome.success)
+			throw new StudyError('CONFIG', 'Study wager configuration is invalid')
+		const wagerInput = wagerOutcome.value
+		const wagerOptions = snapshotStudyRecord(
+			wagerInput?.options,
+			isStudyWagerOptions,
+			'Study wager configuration is invalid',
 		)
-			throw new StudyError('CONFIG', 'Study wager configuration is invalid')
-		const optionsSnapshot = attempt(() =>
-			wagerInput?.options === undefined
-				? undefined
-				: isRecord(wagerInput.options)
-					? { ...wagerInput.options }
-					: false,
+		const initialValue = snapshotStudyRecord(
+			wagerInput?.initial,
+			isStudyWager,
+			'Study wager configuration is invalid',
 		)
-		if (!optionsSnapshot.success || optionsSnapshot.value === false)
-			throw new StudyError('CONFIG', 'Study wager configuration is invalid')
-		const wagerOptions: unknown = optionsSnapshot.value
-		if (wagerOptions !== undefined && !isStudyWagerOptions(wagerOptions))
-			throw new StudyError('CONFIG', 'Study wager configuration is invalid')
-		const initialSnapshot = attempt(() =>
-			wagerInput?.initial === undefined
-				? undefined
-				: isRecord(wagerInput.initial)
-					? { ...wagerInput.initial }
-					: false,
-		)
-		if (!initialSnapshot.success || initialSnapshot.value === false)
-			throw new StudyError('CONFIG', 'Study wager configuration is invalid')
-		const initialValue: unknown = initialSnapshot.value
-		if (initialValue !== undefined && !isStudyWager(initialValue))
-			throw new StudyError('CONFIG', 'Study wager configuration is invalid')
 		const wagerConfig: StudySeriesWager | undefined =
 			wagerInput === undefined
 				? undefined

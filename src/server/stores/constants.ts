@@ -1,6 +1,9 @@
 /** Limits untrusted metadata before JSON parsing or file allocation. */
 export const STUDY_CUSTODY_BYTES = 16 * 1024 * 1024
 
+/** Caps writer lock file reads so corrupt or adversarial lock payloads never allocate unbounded memory. */
+export const STUDY_WRITER_LOCK_BYTES = 4096
+
 /**
  * Names the file that holds a trial's terminal attempt until it is synchronized and renamed.
  * @remarks
