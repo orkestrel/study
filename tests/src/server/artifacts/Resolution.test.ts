@@ -107,4 +107,96 @@ describe('Resolution', () => {
 			await destroyScratch(scratch)
 		}
 	}, 10000)
+
+	it('admits worker_threads and node:worker_threads for untrusted modules while keeping alternate loaders refused', async () => {
+		const scratch = createScratch()
+		try {
+			const subject = scratch.ensure('subject')
+			scratch.write(
+				'subject/package.json',
+				JSON.stringify({ name: 'subject', version: '1.0.0', type: 'module' }),
+			)
+			const entry = scratch.write(
+				'subject/dist/index.js',
+				"import { isMainThread } from 'worker_threads'; import { Worker } from 'node:worker_threads'; export const value = `${String(isMainThread)}:${typeof Worker}`\n",
+			)
+			const sourceRoot = scratch.ensure('adapter')
+			const sourceEntry = scratch.write(
+				'adapter/index.mts',
+				`import { isMainThread as sourceMain } from 'node:worker_threads'; import { value as distValue } from ${JSON.stringify(pathToFileURL(entry).href)}; export const combined = \`\${String(sourceMain)}:\${distValue}\`\n`,
+			)
+			const resolution = new Resolution({
+				token: 'proof',
+				roots: [subject],
+				files: [],
+				source: { root: sourceRoot, entry: sourceEntry },
+			})
+			const admittedParent = pathToFileURL(entry)
+			admittedParent.searchParams.set('artifact', 'proof')
+			for (const specifier of ['worker_threads', 'node:worker_threads']) {
+				expect(
+					resolution.resolve(
+						specifier,
+						{ parentURL: admittedParent.href, conditions: [], importAttributes: {} },
+						(target) => ({ url: `node:${target.replace(/^node:/, '')}`, shortCircuit: true }),
+					),
+				).toEqual({ url: 'node:worker_threads', shortCircuit: true })
+			}
+			for (const blocked of [
+				'module',
+				'node:module',
+				'vm',
+				'node:vm',
+				'child_process',
+				'node:child_process',
+				'cluster',
+				'node:cluster',
+			]) {
+				expect(() =>
+					resolution.resolve(
+						blocked,
+						{ parentURL: admittedParent.href, conditions: [], importAttributes: {} },
+						() => {
+							throw new Error('Blocked builtin must refuse before continuation')
+						},
+					),
+				).toThrow(/alternate loader is unsupported/)
+			}
+			const options = {
+				entries: [entry],
+				roots: [subject],
+				source: { root: sourceRoot, entry: sourceEntry },
+			}
+			const worker = createArtifactWorker(
+				scratch,
+				`const options = ${JSON.stringify(options)}; const artifacts = new ArtifactLoader(options); const namespace = await artifacts.load(options.source.entry); assert.equal(namespace.combined, 'true:true:function'); console.log('worker-threads-loaded')`,
+			)
+			const loaded = spawnSync(process.execPath, [worker], {
+				encoding: 'utf8',
+				timeout: 15000,
+				windowsHide: true,
+			})
+			expect(loaded.status).toBe(0)
+			expect(loaded.stdout).toContain('worker-threads-loaded')
+			for (const blocked of [
+				'module',
+				'node:module',
+				'vm',
+				'node:vm',
+				'child_process',
+				'cluster',
+			]) {
+				scratch.write(sourceEntry, `export * from ${JSON.stringify(blocked)}\n`)
+				const refused = spawnSync(process.execPath, [worker], {
+					encoding: 'utf8',
+					timeout: 15000,
+					windowsHide: true,
+				})
+				expect(refused.status).not.toBe(0)
+				expect(refused.stderr).toContain('alternate loader is unsupported')
+			}
+		} finally {
+			await destroyScratch(scratch)
+		}
+	}, 20000)
 })

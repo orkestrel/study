@@ -13,18 +13,23 @@ import type {
 	StudyScore,
 	StudyStop,
 	StudyTrial,
+	StudyWager,
+	StudyWagerOptions,
 } from './types.js'
 import type { JSONValue } from '@orkestrel/contract'
 import {
+	attempt,
 	holds,
 	canonicalStringify,
 	isArray,
 	isBoolean,
+	isFiniteNumber,
 	isNumber,
 	isObject,
 	isRecord,
 	isString,
 } from '@orkestrel/contract'
+import { STUDY_WAGER_ALPHA, STUDY_WAGER_RATE } from './constants.js'
 import { StudyError } from './errors.js'
 import {
 	isStudyDefinition,
@@ -33,6 +38,8 @@ import {
 	isStudyRubric,
 	isStudyScenario,
 	isStudyTimestamp,
+	isStudyWager,
+	isStudyWagerOptions,
 } from './validators.js'
 
 /**
@@ -547,4 +554,57 @@ export function computeStudyScores(
 			})
 		}),
 	)
+}
+
+/**
+ * Advances a nonnegative anytime sequential betting e-process using Krichevsky-Trofimov plug-in Kelly sizing and Ville's stop criterion.
+ * @param wager - The current e-process state.
+ * @param observation - One newly observed outcome as a boolean or bounded value in `[0, 1]`.
+ * @param options - Optional null rate and anytime Type-I error bound `alpha`. Default: `0.05`.
+ * @returns The updated frozen wager state, or the held stopped state after `wealth >= 1 / alpha`.
+ * @throws StudyError - Thrown when the state, observation, or options are invalid.
+ * @example
+ * ```ts
+ * import { STUDY_WAGER_START, advanceStudyWager } from '@orkestrel/study'
+ *
+ * advanceStudyWager(STUDY_WAGER_START, true).observations // 1
+ * ```
+ */
+export function advanceStudyWager(
+	wager: StudyWager,
+	observation: boolean | number,
+	options?: StudyWagerOptions,
+): StudyWager {
+	const wagerOutcome = attempt(() => (isRecord(wager) ? { ...wager } : undefined))
+	const wagerSnapshot = wagerOutcome.success ? wagerOutcome.value : undefined
+	if (!isStudyWager(wagerSnapshot))
+		throw new StudyError('CONFIG', 'Study wager must be a valid StudyWager state')
+	if (
+		!isBoolean(observation) &&
+		(!isFiniteNumber(observation) || observation < 0 || observation > 1)
+	)
+		throw new StudyError('CONFIG', 'Study wager observation must be a boolean or number in [0, 1]')
+	const optionsOutcome = attempt(() =>
+		options === undefined ? undefined : isRecord(options) ? { ...options } : false,
+	)
+	const optionsSnapshot = optionsOutcome.success ? optionsOutcome.value : false
+	if (optionsSnapshot !== undefined && !isStudyWagerOptions(optionsSnapshot))
+		throw new StudyError('CONFIG', 'Study wager options require rate and alpha in (0, 1)')
+	if (wagerSnapshot.stopped) return Object.freeze(wagerSnapshot)
+	const rate = optionsSnapshot?.rate ?? STUDY_WAGER_RATE
+	const alpha = optionsSnapshot?.alpha ?? STUDY_WAGER_ALPHA
+	const outcome = isBoolean(observation) ? (observation ? 1 : 0) : observation
+	const estimate = (wagerSnapshot.events + 0.5) / (wagerSnapshot.observations + 1)
+	const kelly = estimate <= rate ? 0 : (estimate - rate) / (rate * (1 - rate))
+	const lambda = Math.min(kelly, 0.95 / rate)
+	const factor = Math.max(1e-12, 1 + lambda * (outcome - rate))
+	const wealth = wagerSnapshot.wealth * factor
+	const evidence = wagerSnapshot.evidence + Math.log(factor)
+	return Object.freeze({
+		observations: wagerSnapshot.observations + 1,
+		events: wagerSnapshot.events + outcome,
+		wealth,
+		evidence,
+		stopped: wealth >= 1 / alpha,
+	})
 }

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildDistributionCases, createDistributionSuite } from './setupDistribution.js'
 import {
 	checkStudyDistributionControl,
+	readStudyDistributionAgentIsolation,
 	readStudyDistributionCore,
 	readStudyDistributionErrors,
 	readStudyDistributionVersion,
@@ -33,6 +34,13 @@ describe('packed package', () => {
 	it('runs the installed executable [requires the registry]', (context) => {
 		const observation = readStudyDistributionVersion(suite.read(context))
 		expect(observation.actual).toEqual(observation.expected)
+	})
+
+	it('keeps @orkestrel/agent outside runtime dependencies and built entry bundles [requires the registry]', (context) => {
+		expect(readStudyDistributionAgentIsolation(suite.read(context))).toEqual({
+			dependencyDeclared: false,
+			runtimeImports: [],
+		})
 	})
 
 	it('shares one core between the root and server entries [requires the registry]', (context) => {

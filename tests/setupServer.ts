@@ -7749,3 +7749,32 @@ export async function observeKeyedReplayCases(
 	for (const subject of subjects) results.push(await observeKeyedReplayCase(subject))
 	return results
 }
+
+/** Reads whether the installed consumer package declares `@orkestrel/agent` at runtime or imports it from built JS/CJS entry bundles.
+ * @param stage - The installed consumer distribution stage.
+ * @returns Whether `@orkestrel/agent` appears in runtime `dependencies` and any offending bundle paths.
+ */
+export function readStudyDistributionAgentIsolation(stage: DistributionStage): {
+	readonly dependencyDeclared: boolean
+	readonly runtimeImports: readonly string[]
+} {
+	const manifest = parseJSON(readFileSync(join(stage.installed, 'package.json'), 'utf8'))
+	const dependencyDeclared =
+		isRecord(manifest) &&
+		isRecord(manifest.dependencies) &&
+		Object.hasOwn(manifest.dependencies, '@orkestrel/agent')
+	const entries = [
+		'dist/src/core/index.js',
+		'dist/src/core/index.cjs',
+		'dist/src/server/index.js',
+		'dist/src/server/index.cjs',
+		'dist/bin/main.js',
+	]
+	const runtimeImports = entries.filter((path) => {
+		const full = join(stage.installed, path)
+		if (!existsSync(full)) return false
+		const source = readFileSync(full, 'utf8')
+		return /(?:from|require|import)\s*\(?\s*['"]@orkestrel\/agent(?:\/|['"])/.test(source)
+	})
+	return { dependencyDeclared, runtimeImports }
+}

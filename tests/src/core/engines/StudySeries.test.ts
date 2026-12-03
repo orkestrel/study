@@ -3,14 +3,19 @@ import type {
 	StudyProduct,
 	StudySeriesEvent,
 	StudySessionInterface,
+	StudyTrial,
+	StudyWager,
 } from '../../../../src/core/types.js'
 import type { JSONValue } from '@orkestrel/contract'
-import { createRecorder, requireValue, waitForCondition } from '@orkestrel/test'
+import { createRecorder, requireValue, waitForCondition, waitForDelay } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
+import { STUDY_WAGER_START } from '../../../../src/core/constants.js'
+import { buildStudySchedule } from '../../../../src/core/helpers.js'
 import { StudySeries } from '../../../../src/core/engines/index.js'
 import { StudyError } from '../../../../src/core/errors.js'
 import {
 	buildCompactCustodyManifest,
+	buildCustodyManifest,
 	buildStudyCapacityManifest,
 	buildStudyRepetitionManifest,
 	createStudyDriverFixture,
@@ -640,5 +645,221 @@ describe('StudySeries', () => {
 		).toBe(true)
 		expect(recorded.some((entry) => entry.event === 'budget' && entry.label === 'Goal')).toBe(true)
 		expect(JSON.stringify(recorded)).not.toContain('SECRET_PRODUCT')
+	})
+
+	it('pauses cooperatively on trial-count and wall-clock budgets and resumes remaining trials without re-execution', async () => {
+		const manifest = buildCompactCustodyManifest()
+		const trial0 = requireValue(manifest.schedule[0])
+		const trial1 = requireValue(manifest.schedule[1])
+		const driver1 = createStudyDriverFixture()
+		const store1 = createStudyStoreFixture()
+		const series1 = new StudySeries({
+			manifest,
+			driver: driver1.driver,
+			store: store1.store,
+			signal: new AbortController().signal,
+			budget: { trials: 1 },
+		})
+		const attempts1 = await series1.execute()
+		const chunk1 = requireValue(series1.outcome)
+		expect(chunk1.attempts).toEqual(attempts1)
+		expect(chunk1.status).toBe('budget-exhausted')
+		expect(chunk1.executed).toEqual([trial0])
+		expect(chunk1.resumed).toEqual([])
+		expect(chunk1.pending).toEqual([trial1])
+		expect(chunk1.attempts.map((attempt) => attempt.trial.id)).toEqual([trial0.id])
+		expect(driver1.opened.calls.map(([trial]) => trial.id)).toEqual([trial0.id])
+
+		const driver2 = createStudyDriverFixture()
+		const store2 = createStudyStoreFixture()
+		const series2 = new StudySeries({
+			manifest,
+			driver: driver2.driver,
+			store: store2.store,
+			signal: new AbortController().signal,
+			resume: chunk1.attempts,
+		})
+		const attempts2 = await series2.execute()
+		const chunk2 = requireValue(series2.outcome)
+		expect(chunk2.attempts).toEqual(attempts2)
+		expect(chunk2.status).toBe('completed')
+		expect(chunk2.resumed).toEqual([trial0])
+		expect(chunk2.executed).toEqual([trial1])
+		expect(chunk2.pending).toEqual([])
+		expect(chunk2.attempts.map((attempt) => attempt.trial.id)).toEqual([trial0.id, trial1.id])
+		expect(driver2.opened.calls.map(([trial]) => trial.id)).toEqual([trial1.id])
+
+		const timedOpened = createRecorder<readonly [string]>()
+		const timedSeries = new StudySeries({
+			manifest,
+			driver: {
+				async open(trial): Promise<StudySessionInterface> {
+					timedOpened.handler(trial.id)
+					// delay-control: exceeds the 10ms group budget duration so the second trial pauses
+					await waitForDelay(25)
+					return {
+						async execute(goal): Promise<StudyProduct> {
+							return { value: goal.id, partial: false }
+						},
+						async close(): Promise<void> {},
+					}
+				},
+			},
+			store: createStudyStoreFixture().store,
+			signal: new AbortController().signal,
+			budget: { duration: 10 },
+		})
+		await timedSeries.execute()
+		const timedOutcome = requireValue(timedSeries.outcome)
+		expect(timedOutcome.status).toBe('budget-exhausted')
+		expect(timedOutcome.executed).toEqual([trial0])
+		expect(timedOutcome.pending).toEqual([trial1])
+		expect(timedOpened.calls).toEqual([[trial0.id]])
+	})
+
+	it('refuses duplicate, unknown, failed, or mismatched goal resumed attempts before any driver call', async () => {
+		const manifest = buildCompactCustodyManifest()
+		const driver1 = createStudyDriverFixture()
+		const chunk1Attempts = await new StudySeries({
+			manifest,
+			driver: driver1.driver,
+			store: createStudyStoreFixture().store,
+			signal: new AbortController().signal,
+			budget: { trials: 1 },
+		}).execute()
+		const validAttempt = requireValue(chunk1Attempts[0])
+		const foreignTrial: StudyTrial = { ...validAttempt.trial, id: 'r1-s1-foreign' }
+		const invalidResumes = [
+			[validAttempt, validAttempt],
+			[{ ...validAttempt, trial: foreignTrial }],
+			[{ ...validAttempt, executed: false }],
+			[
+				{
+					...validAttempt,
+					failure: {
+						cause: 'infrastructure' as const,
+						message: 'prior fail',
+						role: 'agent' as const,
+						stop: undefined,
+					},
+				},
+			],
+			[{ ...validAttempt, observations: validAttempt.observations.slice(0, 1) }],
+		]
+		for (const badResume of invalidResumes) {
+			const guardDriver = createStudyDriverFixture()
+			await expect(
+				new StudySeries({
+					manifest,
+					driver: guardDriver.driver,
+					store: createStudyStoreFixture().store,
+					signal: new AbortController().signal,
+					resume: badResume,
+				}).execute(),
+			).rejects.toMatchObject({ code: 'CONFIG' })
+			expect(guardDriver.opened.calls).toEqual([])
+		}
+	})
+
+	it('terminates early through opt-in sequential betting e-process, isolates callback faults, and preserves wager state', async () => {
+		const baseline = buildCustodyManifest()
+		const definition = {
+			...baseline.definition,
+			arms: ['small'] as const,
+			scenarios: ['first'] as const,
+			order: Array.from({ length: 12 }, () => ['small'] as const),
+		}
+		const scenarios = baseline.scenarios.filter((scenario) => scenario.id === 'first')
+		const manifest = buildCustodyManifest({
+			definition,
+			scenarios,
+			schedule: buildStudySchedule(definition, scenarios),
+		})
+		const updates = createRecorder<readonly [StudyWager]>()
+		const driver1 = createStudyDriverFixture()
+		const series1 = new StudySeries({
+			manifest,
+			driver: driver1.driver,
+			store: createStudyStoreFixture().store,
+			signal: new AbortController().signal,
+			wager: {
+				observe: () => true,
+				options: { rate: 0.1, alpha: 0.05 },
+				notify: (wager) => {
+					updates.handler(wager)
+					throw new Error('update observer fault isolated')
+				},
+			},
+		})
+		await series1.execute()
+		const outcome1 = requireValue(series1.outcome)
+		expect(outcome1.status).toBe('early-stopped')
+		expect(outcome1.wager?.stopped).toBe(true)
+		expect(outcome1.wager?.wealth).toBeGreaterThanOrEqual(20)
+		expect(outcome1.executed.length).toBeLessThan(manifest.schedule.length)
+		expect(outcome1.pending.length).toBeGreaterThan(0)
+		expect(driver1.opened.calls.length).toBe(outcome1.executed.length)
+		expect(updates.calls.at(-1)?.[0]).toEqual(outcome1.wager)
+
+		const neutralDriver = createStudyDriverFixture()
+		const partialSeries = new StudySeries({
+			manifest,
+			driver: neutralDriver.driver,
+			store: createStudyStoreFixture().store,
+			signal: new AbortController().signal,
+			budget: { trials: 3 },
+			wager: {
+				observe: (_attempt, index) => (index === 1 ? undefined : true),
+				options: { rate: 0.25, alpha: 0.05 },
+			},
+		})
+		await partialSeries.execute()
+		const partialOutcome = requireValue(partialSeries.outcome)
+		expect(partialOutcome.status).toBe('budget-exhausted')
+		expect(partialOutcome.wager?.observations).toBe(2)
+		expect(partialOutcome.wager?.stopped).toBe(false)
+
+		const resumedDriver = createStudyDriverFixture()
+		const resumedSeries = new StudySeries({
+			manifest,
+			driver: resumedDriver.driver,
+			store: createStudyStoreFixture().store,
+			signal: new AbortController().signal,
+			resume: partialOutcome.attempts,
+			wager: {
+				observe: () => true,
+				options: { rate: 0.25, alpha: 0.05 },
+				initial: requireValue(partialOutcome.wager),
+			},
+		})
+		await resumedSeries.execute()
+		const resumedOutcome = requireValue(resumedSeries.outcome)
+		expect(resumedOutcome.status).toBe('early-stopped')
+		expect(resumedOutcome.wager?.stopped).toBe(true)
+
+		const alreadyStoppedDriver = createStudyDriverFixture()
+		const stoppedSeries = new StudySeries({
+			manifest,
+			driver: alreadyStoppedDriver.driver,
+			store: createStudyStoreFixture().store,
+			signal: new AbortController().signal,
+			wager: {
+				observe: () => false,
+				initial: {
+					...STUDY_WAGER_START,
+					observations: 3,
+					events: 3,
+					wealth: 25,
+					evidence: Math.log(25),
+					stopped: true,
+				},
+			},
+		})
+		await stoppedSeries.execute()
+		const stoppedBeforeStart = requireValue(stoppedSeries.outcome)
+		expect(stoppedBeforeStart.status).toBe('early-stopped')
+		expect(stoppedBeforeStart.executed).toEqual([])
+		expect(stoppedBeforeStart.pending.length).toBe(manifest.schedule.length)
+		expect(alreadyStoppedDriver.opened.calls).toEqual([])
 	})
 })

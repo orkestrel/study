@@ -10,9 +10,9 @@ import type {
 } from './types.js'
 import { StudyError } from '@src/core'
 import { canonicalStringify } from '@orkestrel/contract'
-import { mkdir, open } from 'node:fs/promises'
+import { mkdir, open, readdir, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { decodeStudyJSON, encodeStudyJSON, hashStudyBytes } from '../helpers.js'
+import { decodeStudyJSON, encodeStudyJSON, hashStudyBytes, matchesSystemError } from '../helpers.js'
 import { STUDY_ATTEMPT_PART, STUDY_CUSTODY_BYTES } from './constants.js'
 import {
 	checkStudyDirectory,
@@ -47,6 +47,7 @@ export class StudyResultStore implements StudyResultStoreInterface {
 	readonly #directory: string
 	readonly #manifest: StudyManifest
 	readonly #trials = new Map<string, StudyTrialCustody>()
+	readonly #resumed = new Set<string>()
 	readonly #admissions = new Set<string>()
 	readonly #exchanges = new Map<string, StudyExchangeDestination>()
 	#phase: StudyCustodyPhase = 'new'
@@ -92,6 +93,171 @@ export class StudyResultStore implements StudyResultStoreInterface {
 		}
 	}
 
+	/**
+	 * Verifies an existing unsealed execution directory, cleans incomplete trial artifacts, and retains valid completed trials for resumption.
+	 * @returns Completed terminal attempts already persisted on disk in schedule order
+	 * @throws StudyError - Thrown when custody is missing, sealed, mismatched, or tampered
+	 */
+	async resume(): Promise<readonly StudyAttempt[]> {
+		if (this.#phase !== 'new') throw new StudyError('CUSTODY', 'Result creation has already begun')
+		this.#phase = 'creating'
+		try {
+			await checkStudyDirectory(this.#directory).catch((error: unknown) => {
+				if (matchesSystemError(error, 'ENOENT'))
+					throw new StudyError('CUSTODY', 'Execution result directory does not exist')
+				throw error
+			})
+			const rootEntries = await readdir(this.#directory, { withFileTypes: true })
+			for (const entry of rootEntries) {
+				if (entry.isSymbolicLink())
+					throw new StudyError('CUSTODY', 'Result contains a symbolic link')
+				if (entry.name === 'seal.json') throw new StudyError('CUSTODY', 'Result is already sealed')
+				if (
+					(entry.name !== 'execution' && entry.name !== 'grades' && entry.name !== 'reports') ||
+					!entry.isDirectory()
+				)
+					throw new StudyError('CUSTODY', 'Result contains an unknown path')
+			}
+			if (!rootEntries.some((entry) => entry.name === 'execution'))
+				throw new StudyError('CUSTODY', 'Result is missing execution')
+			const execution = join(this.#directory, 'execution')
+			await checkStudyDirectory(execution)
+			const execEntries = await readdir(execution, { withFileTypes: true })
+			for (const entry of execEntries) {
+				if (entry.isSymbolicLink())
+					throw new StudyError('CUSTODY', 'Execution contains a symbolic link')
+				if (
+					entry.name === 'manifest.json'
+						? !entry.isFile()
+						: entry.name !== 'trials' || !entry.isDirectory()
+				)
+					throw new StudyError('CUSTODY', 'Execution contains an unknown path')
+			}
+			if (!execEntries.some((entry) => entry.name === 'manifest.json'))
+				throw new StudyError('CUSTODY', 'Execution is missing its manifest')
+			const manifestBytes = await readStudyBytes(
+				join(execution, 'manifest.json'),
+				STUDY_CUSTODY_BYTES,
+			)
+			const diskManifest = decodeStudyJSON(manifestBytes)
+			if (
+				!isStudyCustodyManifest(diskManifest) ||
+				canonicalStringify(diskManifest) !== canonicalStringify(this.#manifest)
+			)
+				throw new StudyError('CUSTODY', 'Execution manifest differs from resuming declaration')
+			this.#reserve(manifestBytes.byteLength)
+			const trialsDir = join(execution, 'trials')
+			const scheduleById = new Map(this.#manifest.schedule.map((trial) => [trial.id, trial]))
+			if (!execEntries.some((entry) => entry.name === 'trials')) await mkdir(trialsDir)
+			else {
+				await checkStudyDirectory(trialsDir)
+				for (const entry of await readdir(trialsDir, { withFileTypes: true })) {
+					if (entry.isSymbolicLink())
+						throw new StudyError('CUSTODY', 'Execution contains a symbolic link')
+					if (!entry.isDirectory() || !scheduleById.has(entry.name))
+						throw new StudyError('CUSTODY', 'Execution contains an unknown directory')
+				}
+			}
+			const completed: StudyAttempt[] = []
+			for (const trial of this.#manifest.schedule) {
+				const folder = join(trialsDir, trial.id)
+				const entries = await readdir(folder, { withFileTypes: true }).catch((error: unknown) => {
+					if (matchesSystemError(error, 'ENOENT')) return undefined
+					throw error
+				})
+				if (entries === undefined) continue
+				for (const entry of entries) {
+					if (entry.isSymbolicLink())
+						throw new StudyError('CUSTODY', 'Execution contains a symbolic link')
+					if (
+						!entry.isFile() ||
+						(entry.name !== 'attempt.json' &&
+							entry.name !== STUDY_ATTEMPT_PART &&
+							entry.name !== 'evidence.jsonl' &&
+							!(this.#manifest.record !== undefined && entry.name === 'exchanges.jsonl'))
+					)
+						throw new StudyError('CUSTODY', 'Execution contains an unknown file')
+				}
+				const hasAttempt = entries.some((entry) => entry.name === 'attempt.json')
+				const hasPart = entries.some((entry) => entry.name === STUDY_ATTEMPT_PART)
+				if (!hasAttempt) {
+					await rm(folder, { recursive: true, force: true })
+					continue
+				}
+				const attemptBytes = await readStudyBytes(join(folder, 'attempt.json'), STUDY_CUSTODY_BYTES)
+				const record = decodeStudyJSON(attemptBytes)
+				if (!isStudyCustodyAttempt(record, this.#manifest) || record.trial.id !== trial.id)
+					throw new StudyError('CUSTODY', 'Invalid or foreign terminal attempt')
+				const complete =
+					!hasPart &&
+					record.failure === undefined &&
+					record.observations.every(
+						(observation) =>
+							observation.executed &&
+							observation.failure === undefined &&
+							observation.product !== undefined,
+					)
+				if (!complete) {
+					await rm(folder, { recursive: true, force: true })
+					continue
+				}
+				const evidenceBytes = await readStudyBytes(
+					join(folder, 'evidence.jsonl'),
+					this.#manifest.bounds.trial.bytes,
+				).catch((error: unknown) => {
+					if (matchesSystemError(error, 'ENOENT'))
+						throw new StudyError('CUSTODY', 'Terminal attempt is missing its evidence file')
+					throw error
+				})
+				validateStudyEvidenceBytes(evidenceBytes, this.#manifest, trial.id)
+				const evidenceFile = Object.freeze({
+					path: `trials/${trial.id}/evidence.jsonl`,
+					bytes: evidenceBytes.byteLength,
+					digest: hashStudyBytes(evidenceBytes),
+				})
+				if (this.#manifest.record !== undefined) {
+					const exchangePath = join(folder, 'exchanges.jsonl')
+					const exchangeBytes = await readStudyBytes(
+						exchangePath,
+						this.#manifest.record.bytes,
+					).catch((error: unknown) => {
+						if (matchesSystemError(error, 'ENOENT'))
+							throw new StudyError('CUSTODY', 'Recorded trial is missing its exchange sidecar')
+						throw error
+					})
+					const exchangeFile = Object.freeze({
+						path: `trials/${trial.id}/exchanges.jsonl`,
+						bytes: exchangeBytes.byteLength,
+						digest: hashStudyBytes(exchangeBytes),
+					})
+					const rows = await readStudyTrialExchanges(
+						this.#directory,
+						this.#manifest,
+						trial.id,
+						exchangeFile,
+						evidenceFile,
+					)
+					const declaration = rows[0]
+					if (declaration?.phase !== 'declaration')
+						throw new StudyError('CUSTODY', 'Recorded trial has no exchange declaration')
+					this.#reserve(exchangeBytes.byteLength)
+					this.#exchanges.set(
+						trial.id,
+						Object.freeze({ path: exchangePath, declaration: structuredClone(declaration) }),
+					)
+				}
+				this.#reserve(evidenceBytes.byteLength + attemptBytes.byteLength)
+				this.#resumed.add(trial.id)
+				completed.push(record)
+			}
+			this.#phase = 'ready'
+			return Object.freeze(completed)
+		} catch (error) {
+			this.#phase = 'failed'
+			throw error
+		}
+	}
+
 	/** Reserves a trial's entire exchange allowance before any worker starts.
 	 * @param trial - The exact scheduled trial whose manifest declares recording.
 	 * @param declaration - The parent's single opening row, joined to the manifest's horizon and bounds.
@@ -116,6 +282,7 @@ export class StudyResultStore implements StudyResultStoreInterface {
 			canonicalStringify(scheduled) !== canonicalStringify(trial) ||
 			this.#exchanges.has(trial.id) ||
 			this.#trials.has(trial.id) ||
+			this.#resumed.has(trial.id) ||
 			this.#admissions.has(trial.id)
 		)
 			throw new StudyError('CUSTODY', 'Trial sidecar cannot be reserved')
@@ -139,6 +306,7 @@ export class StudyResultStore implements StudyResultStoreInterface {
 			this.#phase !== 'ready' ||
 			!isStudyCustodyTrial(trial) ||
 			this.#trials.has(trial.id) ||
+			this.#resumed.has(trial.id) ||
 			this.#admissions.has(trial.id)
 		)
 			throw new StudyError('CUSTODY', 'Trial cannot start in the current state')
@@ -208,7 +376,7 @@ export class StudyResultStore implements StudyResultStoreInterface {
 		if (
 			this.#phase !== 'ready' ||
 			this.#admissions.size !== 0 ||
-			this.#trials.size !== this.#manifest.schedule.length ||
+			this.#trials.size + this.#resumed.size !== this.#manifest.schedule.length ||
 			[...this.#trials.values()].some((trial) => trial.terminal === undefined)
 		)
 			throw new StudyError('CUSTODY', 'Execution is not terminally accounted')

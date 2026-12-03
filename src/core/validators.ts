@@ -19,9 +19,12 @@ import type {
 	StudyRole,
 	StudyRoom,
 	StudyScenario,
+	StudySeriesBudget,
 	StudyRubric,
 	StudyStop,
 	StudyUsage,
+	StudyWager,
+	StudyWagerOptions,
 } from './types.js'
 import type { Guard } from '@orkestrel/contract'
 import {
@@ -777,6 +780,75 @@ export function isStudyAssessment(value: unknown): value is StudyAssessment {
 				value.judgments.map((judgment) => canonicalStringify([judgment.trial, judgment.criterion])),
 			).size === value.judgments.length &&
 			isJSONValue(value.judgments)
+		)
+	})
+}
+
+/** Checks whether a value configures an opt-in sequential wager null rate and Type-I stop bound.
+ * @param value - The candidate wager configuration.
+ * @returns True if optional `rate` and `alpha` lie strictly inside `(0, 1)`; false otherwise.
+ * @example
+ * ```ts
+ * isStudyWagerOptions({ rate: 0.25, alpha: 0.05 }) // true
+ * ```
+ */
+export function isStudyWagerOptions(value: unknown): value is StudyWagerOptions {
+	return holds(() => {
+		if (!isRecord(value) || !matchesStudyKeys(value, [], ['rate', 'alpha'])) return false
+		const { rate, alpha } = value
+		return (
+			(rate === undefined || (isFiniteNumber(rate) && rate > 0 && rate < 1)) &&
+			(alpha === undefined || (isFiniteNumber(alpha) && alpha > 0 && alpha < 1))
+		)
+	})
+}
+
+/** Checks whether a value holds a valid sequential betting e-process state.
+ * @param value - The candidate wager state.
+ * @returns True if all counts, positive finite wealth, finite log-wealth, and stop flag satisfy invariants; false otherwise.
+ * @example
+ * ```ts
+ * isStudyWager({ observations: 2, events: 1, wealth: 1, evidence: 0, stopped: false }) // true
+ * ```
+ */
+export function isStudyWager(value: unknown): value is StudyWager {
+	return holds(() => {
+		if (
+			!isRecord(value) ||
+			!matchesStudyKeys(value, ['observations', 'events', 'wealth', 'evidence', 'stopped'])
+		)
+			return false
+		const { observations, events, wealth, evidence, stopped } = value
+		return (
+			isNumber(observations) &&
+			Number.isSafeInteger(observations) &&
+			observations >= 0 &&
+			isFiniteNumber(events) &&
+			events >= 0 &&
+			events <= observations &&
+			isFiniteNumber(wealth) &&
+			wealth > 0 &&
+			isFiniteNumber(evidence) &&
+			isBoolean(stopped)
+		)
+	})
+}
+
+/** Checks whether a value declares positive cooperative time or trial limits for a series group.
+ * @param value - The candidate series group budget.
+ * @returns True if optional duration and trials are positive finite ceilings; false otherwise.
+ * @example
+ * ```ts
+ * isStudySeriesBudget({ duration: 5000, trials: 4 }) // true
+ * ```
+ */
+export function isStudySeriesBudget(value: unknown): value is StudySeriesBudget {
+	return holds(() => {
+		if (!isRecord(value) || !matchesStudyKeys(value, [], ['duration', 'trials'])) return false
+		const { duration, trials } = value
+		return (
+			(duration === undefined || (isFiniteNumber(duration) && duration > 0)) &&
+			(trials === undefined || (isNumber(trials) && Number.isSafeInteger(trials) && trials > 0))
 		)
 	})
 }

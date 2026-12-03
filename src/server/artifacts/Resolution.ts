@@ -72,9 +72,7 @@ export class Resolution {
 				this.#files.has(fileURLToPath(parent))
 			if (
 				!trusted &&
-				['module', 'vm', 'worker_threads', 'child_process', 'cluster'].includes(
-					specifier.replace(/^node:/, ''),
-				)
+				['module', 'vm', 'child_process', 'cluster'].includes(specifier.replace(/^node:/, ''))
 			)
 				throw new ArtifactError(`Artifact alternate loader is unsupported: ${specifier}`)
 			return next(specifier, context)

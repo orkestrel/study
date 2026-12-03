@@ -4,8 +4,9 @@ import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '@orkestrel/test'
 import { StudySeries } from '../../../../src/core/engines/index.js'
-import { hashStudyBytes } from '../../../../src/server/helpers.js'
+import { encodeStudyJSON, hashStudyBytes } from '../../../../src/server/helpers.js'
 import { STUDY_ATTEMPT_PART } from '../../../../src/server/stores/constants.js'
 import { readStudyExchanges, readStudyResult } from '../../../../src/server/stores/helpers.js'
 import { StudyEvidenceSink } from '../../../../src/server/stores/StudyEvidenceSink.js'
@@ -671,6 +672,124 @@ describe('StudyResultStore', () => {
 				readStudyResult(join(result.directory, 'execution', 'linked')),
 			).rejects.toMatchObject({ code: 'CUSTODY' })
 			expect(scratch.read('outside/secret.txt')).toBe('outside')
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('resumes completed non-recorded trials, cleans incomplete trial folders, refuses duplicates, and seals cleanly', async () => {
+		const scratch = createScratch()
+		try {
+			const manifest = buildCompactCustodyManifest()
+			const directory = join(scratch.path, 'resumed')
+			const trial0 = requireValue(manifest.schedule[0])
+			const trial1 = requireValue(manifest.schedule[1])
+			const store1 = new StudyResultStore({ directory, manifest })
+			await store1.create()
+			const sink0 = await store1.start(trial0)
+			await sink0.append({ event: 'saved', goal: 'write', value: 'ok' })
+			await store1.finish(buildCustodyAttempt(manifest, trial0))
+
+			const sink1 = await store1.start(trial1)
+			await sink1.append({ event: 'partial', goal: 'write', value: 'mid-crash' })
+			for (const entry of sink1 instanceof StudyEvidenceSink ? [sink1] : []) await entry.close()
+			await writeFile(
+				join(directory, 'execution', 'trials', trial1.id, STUDY_ATTEMPT_PART),
+				'{"partial":',
+			)
+
+			const store2 = new StudyResultStore({ directory, manifest })
+			const resumed = await store2.resume()
+			expect(resumed.map((attempt) => attempt.trial.id)).toEqual([trial0.id])
+			expect(readdirSync(join(directory, 'execution', 'trials'))).toEqual([trial0.id])
+			await expect(store2.start(trial0)).rejects.toMatchObject({ code: 'CUSTODY' })
+
+			const retrySink1 = await store2.start(trial1)
+			await retrySink1.append({ event: 'saved', goal: 'write', value: 'retry' })
+			await store2.finish(buildCustodyAttempt(manifest, trial1))
+			await store2.seal()
+			expect((await readStudyResult(directory)).status).toBe('sealed')
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('preserves completed recorded trial sidecars across resume and rejects duplicate exchanges reservation', async () => {
+		const scratch = createScratch()
+		try {
+			const fixture = await retainStudyExchangeFixture(join(scratch.path, 'recorded-resume'))
+			const trial0 = requireValue(fixture.manifest.schedule[0])
+			const store2 = new StudyResultStore({
+				directory: fixture.directory,
+				manifest: fixture.manifest,
+			})
+			const resumed = await store2.resume()
+			expect(resumed.map((attempt) => attempt.trial.id)).toEqual(
+				fixture.manifest.schedule.map((trial) => trial.id),
+			)
+			const declarationBytes = (
+				await readFile(
+					join(fixture.directory, 'execution', 'trials', trial0.id, 'exchanges.jsonl'),
+					'utf8',
+				)
+			).split('\n')[0]
+			await expect(
+				store2.exchanges(trial0, JSON.parse(requireValue(declarationBytes))),
+			).rejects.toMatchObject({ code: 'CUSTODY' })
+			await store2.seal()
+			const sealed = await readStudyResult(fixture.directory)
+			expect(sealed.status).toBe('sealed')
+		} finally {
+			scratch.destroy()
+		}
+	}, 45000)
+
+	it('refuses resume on missing, sealed, mismatched-manifest, tampered-evidence, or symlinked custody directories', async () => {
+		const scratch = createScratch()
+		try {
+			const manifest = buildCompactCustodyManifest()
+			const trial0 = requireValue(manifest.schedule[0])
+			await expect(
+				new StudyResultStore({ directory: join(scratch.path, 'missing'), manifest }).resume(),
+			).rejects.toMatchObject({ code: 'CUSTODY' })
+
+			const sealed = await retainStudyFixture(join(scratch.path, 'sealed'))
+			await expect(
+				new StudyResultStore({ directory: sealed.directory, manifest: sealed.manifest }).resume(),
+			).rejects.toMatchObject({ code: 'CUSTODY' })
+
+			const mismatchDirectory = join(scratch.path, 'mismatch')
+			const storeMismatch = new StudyResultStore({ directory: mismatchDirectory, manifest })
+			await storeMismatch.create()
+			await expect(
+				new StudyResultStore({
+					directory: mismatchDirectory,
+					manifest: { ...manifest, id: 'different-id' },
+				}).resume(),
+			).rejects.toMatchObject({ code: 'CUSTODY' })
+
+			const tamperedDirectory = join(scratch.path, 'tampered')
+			const storeTampered = new StudyResultStore({ directory: tamperedDirectory, manifest })
+			await storeTampered.create()
+			const sink0 = await storeTampered.start(trial0)
+			await sink0.append({ event: 'saved', goal: 'write', value: 'ok' })
+			await storeTampered.finish(buildCustodyAttempt(manifest, trial0))
+			await writeFile(
+				join(tamperedDirectory, 'execution', 'trials', trial0.id, 'evidence.jsonl'),
+				encodeStudyJSON({ event: 'saved', goal: 'unknown-goal', value: 'tampered' }),
+			)
+			await expect(
+				new StudyResultStore({ directory: tamperedDirectory, manifest }).resume(),
+			).rejects.toMatchObject({ code: 'CUSTODY' })
+
+			const symlinkDirectory = join(scratch.path, 'symlinked')
+			const storeSymlink = new StudyResultStore({ directory: symlinkDirectory, manifest })
+			await storeSymlink.create()
+			scratch.write('outside/secret.txt', 'outside')
+			scratch.link('symlinked/execution/trials/linked', join(scratch.path, 'outside'))
+			await expect(
+				new StudyResultStore({ directory: symlinkDirectory, manifest }).resume(),
+			).rejects.toMatchObject({ code: 'CUSTODY' })
 		} finally {
 			scratch.destroy()
 		}

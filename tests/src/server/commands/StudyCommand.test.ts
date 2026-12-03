@@ -2700,4 +2700,122 @@ describe('pillar D observability and live progress', () => {
 			scratch.destroy()
 		}
 	}, 20000)
+
+	it('pauses execution cleanly on --budget, persists completed trials, resumes without re-execution, and seals', async () => {
+		const scratch = createStudyConsumer()
+		try {
+			const entry = await buildStudyCLI(scratch)
+			const definition = parseJSON(scratch.read('studies/assessment/study.json') ?? '')
+			if (!isRecord(definition)) throw new Error('Expected study definition')
+			scratch.write(
+				'studies/assessment/study.json',
+				JSON.stringify({ ...definition, order: [['small'], ['small']] }),
+			)
+			scratch.write(
+				'studies/files/index.ts',
+				`import { appendFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+export function createStudyAdapter() {
+	return {
+		validate() {},
+		driver(options) {
+			return {
+				async open(trial) {
+					return {
+						async execute(goal, context) {
+							appendFileSync(${JSON.stringify(join(scratch.path, 'executed.log'))}, trial.id + '\\n')
+							await delay(60)
+							const ticket = await context.meter.admit({ role: 'tool', tokens: 1, bytes: 64 })
+							await context.evidence.append({ event: 'saved', goal: goal.id, value: 'saved:' + goal.input })
+							ticket.finish({ role: 'tool', calls: 1, tokens: 1, bytes: 64, duration: 0 })
+							return { value: 'saved:' + goal.input, partial: false }
+						},
+						async close() {},
+					}
+				},
+			}
+		},
+		grade() {
+			return []
+		},
+	}
+}
+`,
+			)
+			const install = new StudyInstall({ root: scratch.path, entry })
+			const paused = await install.execute([
+				'execute',
+				'assessment',
+				'--out',
+				'tmp/studies/chunked',
+				'--budget',
+				'20',
+			])
+			expect(paused.code).toBe(0)
+			const pausedOut = JSON.parse(paused.stdout)
+			expect(pausedOut).toMatchObject({
+				command: 'execute',
+				status: 'budget-exhausted',
+				completed: 1,
+				pending: 1,
+				remaining: ['r2-s1-a1'],
+			})
+			expect(pausedOut.next).toContain('--resume')
+			expect(pausedOut.next).toContain('--budget')
+			expect(scratch.has('tmp/studies/chunked/seal.json')).toBe(false)
+			expect(scratch.read('executed.log')).toBe('r1-s1-a1\nr1-s1-a1\n')
+
+			const resumed = await install.execute([
+				'execute',
+				'assessment',
+				'--resume',
+				'tmp/studies/chunked',
+				'--expected',
+				pausedOut.fingerprint,
+			])
+			expect(resumed.code).toBe(0)
+			const resumedOut = JSON.parse(resumed.stdout)
+			expect(resumedOut).toMatchObject({
+				command: 'execute',
+				status: 'completed',
+				result: pausedOut.result,
+			})
+			expect(scratch.has('tmp/studies/chunked/seal.json')).toBe(true)
+			expect(scratch.read('executed.log')).toBe('r1-s1-a1\nr1-s1-a1\nr2-s1-a1\nr2-s1-a1\n')
+
+			const alreadySealed = await install.execute([
+				'execute',
+				'assessment',
+				'--resume',
+				'tmp/studies/chunked',
+			])
+			expect(alreadySealed.code).toBe(1)
+
+			rmSync(join(scratch.path, 'tmp/studies/chunked/seal.json'))
+			const resealOnly = await install.execute([
+				'execute',
+				'assessment',
+				'--resume',
+				'tmp/studies/chunked',
+			])
+			expect(resealOnly.code).toBe(0)
+			expect(JSON.parse(resealOnly.stdout)).toMatchObject({ status: 'completed' })
+			expect(scratch.read('executed.log')).toBe('r1-s1-a1\nr1-s1-a1\nr2-s1-a1\nr2-s1-a1\n')
+
+			rmSync(join(scratch.path, 'tmp/studies/chunked/seal.json'))
+			scratch.write(
+				'studies/assessment/study.json',
+				JSON.stringify({ ...definition, order: [['small'], ['small'], ['small']] }),
+			)
+			const changedStudy = await install.execute([
+				'execute',
+				'assessment',
+				'--resume',
+				'tmp/studies/chunked',
+			])
+			expect(changedStudy.code).toBe(64)
+		} finally {
+			scratch.destroy()
+		}
+	}, 90000)
 })

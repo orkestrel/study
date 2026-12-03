@@ -5,8 +5,14 @@ import {
 	STUDY_RECORD_FIELDS,
 	STUDY_RECORD_INVALID_LIMITS,
 } from '../../setupStudy.js'
-import { STUDY_LAYERS } from '../../../src/core/constants.js'
-import { isStudyLayer, isStudyStop } from '../../../src/core/validators.js'
+import { STUDY_LAYERS, STUDY_WAGER_START } from '../../../src/core/constants.js'
+import {
+	isStudyLayer,
+	isStudySeriesBudget,
+	isStudyStop,
+	isStudyWager,
+	isStudyWagerOptions,
+} from '../../../src/core/validators.js'
 import { describe, expect, it } from 'vitest'
 import { STUDY_CAUSES, STUDY_ROLES } from '../../../src/core/constants.js'
 import {
@@ -526,5 +532,97 @@ describe('Study stop contracts', () => {
 		expect(isStudyStop(buildStudyStop({ max: 0.5, consumed: 1.5 }))).toBe(true)
 		for (const measurement of STUDY_FINITE_MEASUREMENTS)
 			expect(isStudyStop(buildStudyStop({ max: measurement, consumed: measurement }))).toBe(true)
+	})
+})
+
+describe('Study wager and series budget validators', () => {
+	it('admits valid wager options inside (0, 1) and refuses boundaries, nonfinite values, and throwing reads', () => {
+		const valid = [
+			{},
+			{ rate: undefined, alpha: undefined },
+			{ rate: 0.25 },
+			{ alpha: 0.05 },
+			{ rate: 0.5, alpha: 0.01 },
+		]
+		for (const candidate of valid) expect(isStudyWagerOptions(candidate)).toBe(true)
+		const throwing = Object.defineProperty({}, 'rate', {
+			enumerable: true,
+			get: () => {
+				throw new Error('getter throws')
+			},
+		})
+		const invalid = [
+			null,
+			42,
+			'0.5',
+			[],
+			{ rate: 0 },
+			{ rate: 1 },
+			{ rate: -0.1 },
+			{ rate: Number.NaN },
+			{ rate: Number.POSITIVE_INFINITY },
+			{ alpha: 0 },
+			{ alpha: 1 },
+			{ alpha: -0.05 },
+			{ alpha: Number.NaN },
+			{ rate: 0.5, extra: true },
+			throwing,
+		]
+		for (const candidate of invalid) expect(isStudyWagerOptions(candidate)).toBe(false)
+	})
+
+	it('admits consistent e-process wager states and refuses domain violations or extra properties', () => {
+		expect(isStudyWager(STUDY_WAGER_START)).toBe(true)
+		expect(
+			isStudyWager({
+				observations: 4,
+				events: 2.5,
+				wealth: 3.2,
+				evidence: Math.log(3.2),
+				stopped: true,
+			}),
+		).toBe(true)
+		const invalid = [
+			null,
+			{},
+			{ ...STUDY_WAGER_START, extra: true },
+			{ ...STUDY_WAGER_START, observations: -1 },
+			{ ...STUDY_WAGER_START, observations: 1.5 },
+			{ ...STUDY_WAGER_START, observations: Number.MAX_SAFE_INTEGER + 1 },
+			{ ...STUDY_WAGER_START, events: -0.1 },
+			{ ...STUDY_WAGER_START, observations: 2, events: 3 },
+			{ ...STUDY_WAGER_START, wealth: 0 },
+			{ ...STUDY_WAGER_START, wealth: -1 },
+			{ ...STUDY_WAGER_START, wealth: Number.POSITIVE_INFINITY },
+			{ ...STUDY_WAGER_START, evidence: Number.NaN },
+			{ ...STUDY_WAGER_START, stopped: 'true' },
+		]
+		for (const candidate of invalid) expect(isStudyWager(candidate)).toBe(false)
+	})
+
+	it('admits finite positive series group budgets and refuses zero, fractional trials, and unknown keys', () => {
+		const valid = [
+			{},
+			{ duration: undefined, trials: undefined },
+			{ duration: 0.5 },
+			{ duration: 5000 },
+			{ trials: 1 },
+			{ duration: 1000, trials: 4 },
+		]
+		for (const candidate of valid) expect(isStudySeriesBudget(candidate)).toBe(true)
+		const invalid = [
+			null,
+			[],
+			{ duration: 0 },
+			{ duration: -1 },
+			{ duration: Number.NaN },
+			{ duration: Number.POSITIVE_INFINITY },
+			{ trials: 0 },
+			{ trials: -1 },
+			{ trials: 1.5 },
+			{ trials: Number.MAX_SAFE_INTEGER + 1 },
+			{ extra: 1 },
+		]
+		for (const candidate of invalid) expect(isStudySeriesBudget(candidate)).toBe(false)
 	})
 })

@@ -35,6 +35,7 @@ import {
 	relocateArtifactPath,
 	resolveArtifactBase,
 	resolveArtifactMember,
+	resolveArtifactRuntimeRoots,
 	verifyArtifactClosure,
 } from './helpers.js'
 import { Resolution } from './Resolution.js'
@@ -55,6 +56,7 @@ import { Resolution } from './Resolution.js'
 export class ArtifactLoader implements ArtifactLoaderInterface {
 	static #active = false
 	#options: ArtifactLoaderOptions
+	#roots: readonly string[] = []
 	#inventory: ArtifactInventory | undefined
 	#sources: readonly ArtifactSource[] = []
 	#token: string | undefined
@@ -98,8 +100,11 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 			!this.#options.roots.includes(this.#options.instrument)
 		)
 			throw new ArtifactError('Artifact instrument must be an admitted package root')
-		const sources = this.#capture()
-		const packages = [...this.#options.roots].sort().map((root, index, sorted): ArtifactPackage => {
+		const roots = resolveArtifactRuntimeRoots(this.#options.roots)
+		if (roots.length > ARTIFACT_ROOTS)
+			throw new ArtifactError('Artifact selection is empty or exceeds its limit')
+		const sources = this.#capture(roots)
+		const packages = [...roots].sort().map((root, index, sorted): ArtifactPackage => {
 			const manifest = sources.find((file) => file.path === join(root, 'package.json'))
 			if (manifest === undefined) throw new ArtifactError(`Artifact manifest is missing: ${root}`)
 			const value: unknown = JSON.parse(Buffer.from(manifest.source).toString('utf8'))
@@ -168,6 +173,7 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 				? {}
 				: { assets: Object.freeze([...this.#options.assets].sort()) }),
 		}
+		this.#roots = roots
 		this.#sources = sources
 		this.#references = new Map(
 			sources.map((file) => {
@@ -188,7 +194,7 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 	 */
 	verify(): void {
 		if (this.#inventory === undefined) throw new ArtifactError('Artifact inspection is required')
-		const current = this.#capture()
+		const current = this.#capture(resolveArtifactRuntimeRoots(this.#options.roots))
 		const captured = new Map(this.#sources.map((file) => [file.path, file.digest]))
 		if (
 			current.length !== this.#sources.length ||
@@ -212,10 +218,10 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 			const token = randomUUID()
 			const resolution = new Resolution({
 				token,
-				roots: this.#options.roots,
+				roots: this.#roots,
 				files: this.#sources.filter(
 					(file) =>
-						this.#options.roots.some(
+						this.#roots.some(
 							(root) =>
 								file.path === join(root, 'package.json') ||
 								containsArtifact(join(root, 'dist'), file.path),
@@ -251,14 +257,16 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 			throw new ArtifactError('Artifact package root is duplicated', 'DUPLICATE')
 		if (!isAbsolute(destination) || resolve(destination) !== destination)
 			throw new ArtifactError('Artifact destination must be canonical and absolute', 'TRAVERSAL')
+		const roots = resolveArtifactRuntimeRoots(this.#options.roots)
+		const expanded: ArtifactLoaderOptions = { ...this.#options, roots }
 		const boundaries = [
-			...this.#options.roots,
+			...roots,
 			...(this.#options.source === undefined ? [] : [this.#options.source.root]),
 			...(this.#options.assets ?? []),
 		]
 		if (boundaries.some((path) => parse(path).root !== parse(destination).root))
 			throw new ArtifactError('Artifact closure requires one volume', 'VOLUME')
-		if (matchesArtifactOverlap(this.#options, destination))
+		if (matchesArtifactOverlap(expanded, destination))
 			throw new ArtifactError('Artifact destination overlaps a source', 'OVERLAP')
 		const parent = this.#parent(dirname(destination))
 		resolveArtifactMember(dirname(destination), relative(dirname(destination), destination))
@@ -294,7 +302,7 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 		}
 		const base = resolveArtifactBase([
 			...this.#sources.map((file) => file.path),
-			...this.#options.roots,
+			...roots,
 			...(this.#options.source === undefined ? [] : [this.#options.source.root]),
 		])
 		const members: readonly ArtifactMember[] = Object.freeze(
@@ -331,14 +339,12 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 		})
 		if (new Set(identities).size !== identities.length)
 			throw new ArtifactError('Artifact members have a physical alias', 'ALIAS')
-		const relocation = { destination, digest: '', options: this.#options, members }
+		const relocation = { destination, digest: '', options: expanded, members }
 		const options: ArtifactLoaderOptions = Object.freeze({
 			entries: Object.freeze(
 				this.#options.entries.map((path) => relocateArtifactPath(relocation, path)),
 			),
-			roots: Object.freeze(
-				this.#options.roots.map((path) => relocateArtifactPath(relocation, path)),
-			),
+			roots: Object.freeze(roots.map((path) => relocateArtifactPath(relocation, path))),
 			...(this.#options.source === undefined
 				? {}
 				: {
@@ -418,9 +424,9 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 	}
 
 	// Captures every root's manifest and built files, then the optional source graph, threading the visit and byte tally through each step.
-	#capture(): ArtifactSource[] {
+	#capture(roots: readonly string[]): ArtifactSource[] {
 		const sources: ArtifactSource[] = []
-		const tally = this.#options.roots.reduce<ArtifactTally>(
+		const tally = roots.reduce<ArtifactTally>(
 			(counted, root) => {
 				if (
 					!isAbsolute(root) ||
@@ -442,7 +448,7 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 		const source = this.#options.source
 		if (source !== undefined) {
 			if (
-				this.#options.roots.some(
+				roots.some(
 					(root) =>
 						join(root, 'dist') === source.root ||
 						containsArtifact(join(root, 'dist'), source.root) ||

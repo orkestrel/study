@@ -29,9 +29,9 @@ import {
 	isStudyOllamaModel,
 	isStudyOllamaStep,
 	isStudySystemOnePolicy,
+	isStudySystemOneResponse,
 } from './validators.js'
 import { StudyError, parseStudyMeasurement } from '@src/core'
-import { isSystemOneResponse } from '@orkestrel/agent'
 import {
 	attempt,
 	canonicalStringify,
@@ -635,7 +635,10 @@ export function readStudyOllamaTerminal(
 	const failure = readStudyOllamaFailure(value, request.role)
 	if (failure !== undefined) throw failure
 	if (request.role === 'triage') {
-		if (!isSystemOneResponse(value) || (value.model !== undefined && value.model !== request.model))
+		if (
+			!isStudySystemOneResponse(value) ||
+			(value.model !== undefined && value.model !== request.model)
+		)
 			throw new StudyError('FAULT', 'Malformed System One response envelope or model')
 		const prompt = value.usage?.input_tokens
 		const completion = value.usage?.output_tokens

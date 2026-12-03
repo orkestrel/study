@@ -454,4 +454,72 @@ describe('keyed replay arguments', () => {
 			parseStudyArguments(['execute', 'files', '--roles', '["judge"]', '--offline', 'true']),
 		).toThrow(/require --replay/)
 	})
+
+	it('parses --budget and --resume for execute and enforces mutual exclusivity and bounds', () => {
+		expect(parseStudyArguments(['execute', 'files', '--budget', '5000'])).toMatchObject({
+			command: 'execute',
+			budget: 5000,
+		})
+		expect(
+			parseStudyArguments([
+				'execute',
+				'files',
+				'--resume',
+				'tmp/studies/partial',
+				'--budget',
+				'1500',
+			]),
+		).toMatchObject({
+			command: 'execute',
+			resume: 'tmp/studies/partial',
+			budget: 1500,
+		})
+		expect(() =>
+			parseStudyArguments([
+				'execute',
+				'files',
+				'--out',
+				'tmp/studies/one',
+				'--resume',
+				'tmp/studies/two',
+			]),
+		).toThrow(
+			expect.objectContaining({
+				code: 'CONFIG',
+				message: expect.stringContaining('mutually exclusive'),
+			}),
+		)
+		expect(() =>
+			parseStudyArguments([
+				'execute',
+				'files',
+				'--extend',
+				'tmp/studies/one',
+				'--resume',
+				'tmp/studies/two',
+			]),
+		).toThrow(
+			expect.objectContaining({
+				code: 'CONFIG',
+				message: expect.stringContaining('mutually exclusive'),
+			}),
+		)
+		expect(() => parseStudyArguments(['execute', 'files', '--resume', '../outside'])).toThrow(
+			expect.objectContaining({
+				code: 'CONFIG',
+				message: expect.stringContaining('inside the consumer root'),
+			}),
+		)
+		expect(() => parseStudyArguments(['check', 'files', '--budget', '1000'])).toThrow(
+			expect.objectContaining({ code: 'CONFIG' }),
+		)
+		expect(() => parseStudyArguments(['check', 'files', '--resume', 'partial'])).toThrow(
+			expect.objectContaining({ code: 'CONFIG' }),
+		)
+		for (const bad of ['0', '-10', '1.5', '10ms', '9007199254740992']) {
+			expect(() => parseStudyArguments(['execute', 'files', '--budget', bad])).toThrow(
+				expect.objectContaining({ code: 'CONFIG', message: expect.stringContaining('--budget') }),
+			)
+		}
+	})
 })

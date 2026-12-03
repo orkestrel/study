@@ -5,6 +5,7 @@ import {
 	isStudyOllamaPolicy,
 	isStudyOllamaStep,
 	isStudySystemOnePolicy,
+	isStudySystemOneResponse,
 } from '../../../../src/server/ollama/validators.js'
 import {
 	buildOllamaDeclaration,
@@ -23,6 +24,47 @@ describe('Ollama declaration guards', () => {
 		expect(isStudySystemOnePolicy({ model: '', tokens: 128 })).toBe(false)
 		expect(isStudySystemOnePolicy({ model: 'decision', tokens: '128' })).toBe(false)
 		expect(isStudySystemOnePolicy(buildOllamaStep().policy)).toBe(false)
+	})
+
+	it('validates System One response envelopes structurally with finite or null optional usage', () => {
+		expect(isStudySystemOneResponse({ answers: {} })).toBe(true)
+		expect(
+			isStudySystemOneResponse({
+				model: 'decision',
+				answers: { accept: { type: 'noul', noul: 0.9 } },
+				usage: { input_tokens: 12, output_tokens: null },
+				extra: true,
+			}),
+		).toBe(true)
+		expect(isStudySystemOneResponse({ answers: {}, usage: {} })).toBe(true)
+		for (const invalid of [
+			undefined,
+			null,
+			[],
+			'text',
+			{},
+			{ answers: [] },
+			{ answers: null },
+			{ model: 1, answers: {} },
+			{ answers: {}, usage: null },
+			{ answers: {}, usage: [] },
+			{ answers: {}, usage: { input_tokens: '12' } },
+			{ answers: {}, usage: { input_tokens: Number.NaN } },
+			{ answers: {}, usage: { output_tokens: Number.POSITIVE_INFINITY } },
+		])
+			expect(isStudySystemOneResponse(invalid)).toBe(false)
+		const proxy = Proxy.revocable({}, {})
+		proxy.revoke()
+		expect(isStudySystemOneResponse(proxy.proxy)).toBe(false)
+		expect(
+			isStudySystemOneResponse(
+				Object.defineProperty({ answers: {} }, 'usage', {
+					get: () => {
+						throw new Error('unreadable')
+					},
+				}),
+			),
+		).toBe(false)
 	})
 	it('admits triage exact and capture steps only with their System One policy and route', () => {
 		const body = JSON.stringify({ model: 'decision', state: 'remember', questions: {} })

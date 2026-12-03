@@ -60,6 +60,8 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 						'--expected',
 						'--closure',
 						'--trace',
+						'--budget',
+						'--resume',
 						'--replay',
 						'--prefix',
 						'--roles',
@@ -92,6 +94,7 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 				'--trace',
 				'--extend',
 				'--replay',
+				'--resume',
 				'--rubric',
 				'--labels',
 			].includes(flag)
@@ -156,9 +159,40 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 		if (closure !== undefined && !isAbsolute(closure)) resolveStudyPath(resolve('.'), closure)
 		const result = flags.get('--replay')
 		const extend = flags.get('--extend')
+		const resume = flags.get('--resume')
+		const rawBudget = flags.get('--budget')
 		if (extend !== undefined && result !== undefined)
 			throw new StudyError('CONFIG', '--extend and --replay are mutually exclusive. ' + usage)
+		if (resume !== undefined && out !== undefined)
+			throw new StudyError('CONFIG', '--resume and --out are mutually exclusive. ' + usage)
+		if (resume !== undefined && extend !== undefined)
+			throw new StudyError('CONFIG', '--resume and --extend are mutually exclusive. ' + usage)
 		if (extend !== undefined && !isAbsolute(extend)) resolveStudyPath(resolve('.'), extend)
+		if (resume !== undefined && !isAbsolute(resume)) {
+			try {
+				resolveStudyPath(resolve('.'), resume)
+			} catch {
+				throw new StudyError(
+					'CONFIG',
+					'--resume ' +
+						JSON.stringify(resume) +
+						' must be a portable contained path inside the consumer root. ' +
+						usage,
+				)
+			}
+		}
+		const budget = rawBudget === undefined ? undefined : Number(rawBudget)
+		if (
+			rawBudget !== undefined &&
+			(!/^[1-9]\d*$/.test(rawBudget) || budget === undefined || !Number.isSafeInteger(budget))
+		)
+			throw new StudyError(
+				'CONFIG',
+				'--budget ' +
+					JSON.stringify(rawBudget) +
+					' must be a positive safe integer millisecond allowance. ' +
+					usage,
+			)
 		const prefix = flags.get('--prefix')
 		const roles = flags.get('--roles')
 		const offline = flags.get('--offline')
@@ -258,6 +292,8 @@ export function parseStudyArguments(arguments_: readonly string[]): StudyCommand
 			expected,
 			...(closure === undefined ? {} : { closure }),
 			...(trace === undefined ? {} : { trace }),
+			...(budget === undefined ? {} : { budget }),
+			...(resume === undefined ? {} : { resume }),
 			...(extend === undefined ? {} : { extend }),
 			...(selected === undefined ? {} : { trial: selected }),
 			...(isStudyName(first) && isStudyName(last) ? { goals: { first, last } } : {}),

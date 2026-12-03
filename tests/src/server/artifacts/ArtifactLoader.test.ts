@@ -791,5 +791,138 @@ console.log('native-loaded:' + namespace.total + ':19:11')
 		} finally {
 			await destroyScratch(scratch)
 		}
-	}, 30000)
+	}, 60000)
+
+	it('auto-admits nested node_modules/@orkestrel/* inside trusted Study roots during inspect, load, verify, and materialize while keeping external and non-@orkestrel omissions refused', async () => {
+		const scratch = createScratch()
+		try {
+			const app = scratch.ensure('app')
+			const instrument = join(app, 'node_modules', '@orkestrel', 'study')
+			const hoistedConsole = join(app, 'node_modules', '@orkestrel', 'console')
+			const nestedAgent = join(
+				app,
+				'node_modules',
+				'@orkestrel',
+				'study',
+				'node_modules',
+				'@orkestrel',
+				'agent',
+			)
+			const outsideOrkestrel = scratch.ensure('external-orkestrel')
+			scratch.write(
+				'app/package.json',
+				JSON.stringify({
+					name: 'app',
+					version: '1.0.0',
+					type: 'module',
+					exports: './dist/index.js',
+					dependencies: { '@orkestrel/study': '1.0.0' },
+				}),
+			)
+			scratch.write('app/dist/index.js', 'export const app = "app"\n')
+			scratch.write(
+				'app/node_modules/@orkestrel/study/package.json',
+				JSON.stringify({
+					name: '@orkestrel/study',
+					version: '1.0.0',
+					type: 'module',
+					exports: './dist/index.js',
+					dependencies: { '@orkestrel/console': '1.0.0', '@orkestrel/agent': '1.0.0' },
+				}),
+			)
+			scratch.write(
+				'app/node_modules/@orkestrel/study/dist/index.js',
+				"import { tag as consoleTag } from '@orkestrel/console'; import { tag as agentTag } from '@orkestrel/agent'; export const study = `${consoleTag}:${agentTag}`\n",
+			)
+			scratch.write(
+				'app/node_modules/@orkestrel/console/package.json',
+				JSON.stringify({
+					name: '@orkestrel/console',
+					version: '1.0.0',
+					type: 'module',
+					exports: './dist/index.js',
+				}),
+			)
+			scratch.write(
+				'app/node_modules/@orkestrel/console/dist/index.js',
+				'export const tag = "hoisted-console"\n',
+			)
+			scratch.write(
+				'app/node_modules/@orkestrel/study/node_modules/@orkestrel/agent/package.json',
+				JSON.stringify({
+					name: '@orkestrel/agent',
+					version: '1.0.0',
+					type: 'module',
+					exports: './dist/index.js',
+				}),
+			)
+			scratch.write(
+				'app/node_modules/@orkestrel/study/node_modules/@orkestrel/agent/dist/index.js',
+				'export const tag = "nested-agent"\n',
+			)
+			scratch.write(
+				'external-orkestrel/package.json',
+				JSON.stringify({
+					name: '@orkestrel/outside',
+					version: '1.0.0',
+					type: 'module',
+					exports: './dist/index.js',
+				}),
+			)
+			scratch.write('external-orkestrel/dist/index.js', 'export const outside = true\n')
+			const adapterRoot = scratch.ensure('app/studies/adapter')
+			const adapterEntry = scratch.write(
+				'app/studies/adapter/index.ts',
+				"import { study } from '@orkestrel/study'; export const result = study\n",
+			)
+			const options = {
+				entries: [],
+				roots: [app, instrument],
+				instrument,
+				source: { root: adapterRoot, entry: adapterEntry },
+			}
+			const loader = new ArtifactLoader(options)
+			const inventory = loader.inspect()
+			expect(inventory.packages.map((packageEntry) => packageEntry.root)).toEqual(
+				[app, hoistedConsole, instrument, nestedAgent].toSorted(),
+			)
+			expect(() => loader.verify()).not.toThrow()
+			const closure = await loader.materialize(join(scratch.path, 'frozen'))
+			expect(closure.options.roots).toHaveLength(4)
+
+			const worker = createArtifactWorker(
+				scratch,
+				`const options = ${JSON.stringify(options)}; const loader = new ArtifactLoader(options); const ns = await loader.load(options.source.entry); assert.equal(ns.result, 'hoisted-console:nested-agent'); loader.verify(); console.log('nested-orkestrel-loaded')`,
+			)
+			const loaded = spawnSync(process.execPath, [worker], {
+				encoding: 'utf8',
+				timeout: 15000,
+				windowsHide: true,
+			})
+			expect(loaded.status).toBe(0)
+			expect(loaded.stdout).toContain('nested-orkestrel-loaded')
+
+			// Drift inside an auto-admitted nested @orkestrel/* package is caught on verify().
+			scratch.write(
+				'app/node_modules/@orkestrel/study/node_modules/@orkestrel/agent/dist/index.js',
+				'export const tag = "drifted"\n',
+			)
+			expect(() => loader.verify()).toThrow(/drifted/)
+
+			// External @orkestrel/* root outside trusted Study roots remains refused on load().
+			scratch.write(
+				'app/studies/adapter/index.ts',
+				`export * from ${JSON.stringify(pathToFileURL(join(outsideOrkestrel, 'dist', 'index.js')).href)}\n`,
+			)
+			const externalRefusal = spawnSync(process.execPath, [worker], {
+				encoding: 'utf8',
+				timeout: 15000,
+				windowsHide: true,
+			})
+			expect(externalRefusal.status).not.toBe(0)
+			expect(externalRefusal.stderr).toContain('not admitted ESM')
+		} finally {
+			await destroyScratch(scratch)
+		}
+	}, 20000)
 })

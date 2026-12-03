@@ -423,6 +423,102 @@ describe('process helpers', () => {
 			scratch.destroy()
 		}
 	})
+
+	it('auto-admits transitive node_modules/@orkestrel/* dependencies inside trusted roots while refusing external, spoofed, and non-@orkestrel omissions', () => {
+		const scratch = createStudyScratch(resolve('tmp/units'), 'runtime-nested-orkestrel-')
+		try {
+			const appRoot = scratch.ensure('app')
+			const instrument = join(appRoot, 'node_modules', '@orkestrel', 'study')
+			const external = scratch.ensure('outside')
+			scratch.write(
+				'app/package.json',
+				JSON.stringify({
+					name: 'app',
+					version: '1.0.0',
+					type: 'module',
+					dependencies: { '@orkestrel/study': '*' },
+				}),
+			)
+			scratch.write(
+				'app/node_modules/@orkestrel/study/package.json',
+				JSON.stringify({
+					name: '@orkestrel/study',
+					version: '1.0.0',
+					type: 'module',
+					dependencies: { '@orkestrel/console': '*', '@orkestrel/ollama': '*' },
+				}),
+			)
+			scratch.write(
+				'app/node_modules/@orkestrel/console/package.json',
+				JSON.stringify({ name: '@orkestrel/console', version: '1.0.0', type: 'module' }),
+			)
+			scratch.write(
+				'app/node_modules/@orkestrel/ollama/package.json',
+				JSON.stringify({
+					name: '@orkestrel/ollama',
+					version: '1.0.0',
+					type: 'module',
+					dependencies: { '@orkestrel/agent': '*' },
+				}),
+			)
+			scratch.write(
+				'app/node_modules/@orkestrel/ollama/node_modules/@orkestrel/agent/package.json',
+				JSON.stringify({ name: '@orkestrel/agent', version: '1.0.0', type: 'module' }),
+			)
+			validateStudyRuntime(instrument, [appRoot, instrument])
+
+			// External symlink inside node_modules/@orkestrel/* resolving outside trusted roots must still refuse.
+			scratch.write(
+				'outside/package.json',
+				JSON.stringify({ name: '@orkestrel/ext', version: '1.0.0', type: 'module' }),
+			)
+			scratch.link('app/node_modules/@orkestrel/ext', external)
+			scratch.write(
+				'app/node_modules/@orkestrel/console/package.json',
+				JSON.stringify({
+					name: '@orkestrel/console',
+					version: '1.0.0',
+					type: 'module',
+					dependencies: { '@orkestrel/ext': '*' },
+				}),
+			)
+			expect(() => validateStudyRuntime(instrument, [appRoot, instrument])).toThrow(
+				expect.objectContaining({
+					code: 'CONFIG',
+					message: `Profile roots omit a runtime dependency: ${realpathSync(external)}`,
+				}),
+			)
+
+			// Indirect non-@orkestrel dependency of an auto-admitted @orkestrel package must still refuse unless listed.
+			scratch.write(
+				'app/node_modules/plain/package.json',
+				JSON.stringify({ name: 'plain', version: '1.0.0', type: 'module' }),
+			)
+			scratch.write(
+				'app/node_modules/@orkestrel/console/package.json',
+				JSON.stringify({
+					name: '@orkestrel/console',
+					version: '1.0.0',
+					type: 'module',
+					dependencies: { plain: '*' },
+				}),
+			)
+			expect(() => validateStudyRuntime(instrument, [appRoot, instrument])).toThrow(
+				'omit a runtime dependency',
+			)
+
+			// Spoofed @orkestrel folder whose manifest name mismatches the declared dependency refuses.
+			scratch.write(
+				'app/node_modules/@orkestrel/console/package.json',
+				JSON.stringify({ name: 'not-orkestrel', version: '1.0.0', type: 'module' }),
+			)
+			expect(() => validateStudyRuntime(instrument, [appRoot, instrument])).toThrow(
+				'omit a runtime dependency',
+			)
+		} finally {
+			scratch.destroy()
+		}
+	})
 	it('binds canonical authored profile settings across the JSON boundary', () => {
 		const profile = buildStudyProfile()
 		expect(computeStudyProfileDigest(profile)).toMatch(/^[a-f0-9]{64}$/)

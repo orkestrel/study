@@ -520,6 +520,65 @@ export type StudySeriesEvent =
 /** Receives execution milestones synchronously without altering custody or admission. */
 export type StudySeriesObserver = (event: StudySeriesEvent) => void
 
+/** Carries the state of an anytime sequential betting e-process updated by `advanceStudyWager`. */
+export interface StudyWager {
+	/** Holds how many observations have been incorporated so far. */
+	readonly observations: number
+	/** Holds the cumulative `[0, 1]` observation sum across incorporated steps. */
+	readonly events: number
+	/** Holds the current nonnegative martingale wealth starting at `1`. */
+	readonly wealth: number
+	/** Holds the natural-log wealth `Math.log(wealth)` starting at `0`. */
+	readonly evidence: number
+	/** True if `wealth >= 1 / alpha` has triggered under Ville's inequality, freezing subsequent updates; false otherwise. */
+	readonly stopped: boolean
+}
+
+/** Configures the null rate and anytime Type-I bound `alpha` of an `advanceStudyWager` e-process. */
+export interface StudyWagerOptions {
+	/** Holds the tolerated null expected value in `(0, 1)`. Default: `STUDY_WAGER_RATE`. */
+	readonly rate?: number
+	/** Holds the anytime Type-I stop level in `(0, 1)` for `wealth >= 1 / alpha`. Default: `STUDY_WAGER_ALPHA`. */
+	readonly alpha?: number
+}
+
+/** Configures an opt-in cooperative budget evaluated before opening each pending trial. */
+export interface StudySeriesBudget {
+	/** Holds the finite positive wall-clock group duration limit in milliseconds. */
+	readonly duration?: number
+	/** Holds the positive safe integer cap of newly executed trials in one group invocation. */
+	readonly trials?: number
+}
+
+/** Configures an opt-in sequential betting e-process early-stop wager evaluated after each completed trial. */
+export interface StudySeriesWager {
+	/** Projects a completed trial attempt into an observation in `[0, 1]`, or `undefined` to leave wealth unchanged. */
+	readonly observe: (attempt: StudyAttempt, index: number) => boolean | number | undefined
+	/** Configures the null rate and `alpha` bound passed to `advanceStudyWager`. */
+	readonly options?: StudyWagerOptions
+	/** Supplies a start wager state to resume across trial groups. Default: `STUDY_WAGER_START`. */
+	readonly initial?: StudyWager
+	/** Receives each updated wager state synchronously without altering execution on callback error. */
+	readonly notify?: (wager: StudyWager, attempt: StudyAttempt) => void
+}
+
+/** Names the terminal disposition of a single `StudySeries` group execution. */
+export type StudySeriesStatus =
+	| 'completed'
+	| 'budget-exhausted'
+	| 'early-stopped'
+	| 'operational-failure'
+
+/** Summarizes completed, resumed, pending, and early-stop state after one `StudySeries` execution. */
+export interface StudySeriesOutcome {
+	readonly status: StudySeriesStatus
+	readonly attempts: readonly StudyAttempt[]
+	readonly executed: readonly StudyTrial[]
+	readonly resumed: readonly StudyTrial[]
+	readonly pending: readonly StudyTrial[]
+	readonly wager: StudyWager | undefined
+}
+
 /** Holds the common engine's fixed execution inputs. */
 export interface StudySeriesOptions {
 	readonly manifest: StudyManifest
@@ -530,6 +589,12 @@ export interface StudySeriesOptions {
 	readonly seed?: JSONValue
 	/** Receives lightweight execution milestones without altering custody. */
 	readonly observer?: StudySeriesObserver
+	/** Configures an opt-in cooperative time or trial-count budget for this invocation. */
+	readonly budget?: StudySeriesBudget
+	/** Supplies previously completed scheduled attempts skipped without re-execution on resume. */
+	readonly resume?: readonly StudyAttempt[]
+	/** Configures an opt-in anytime sequential betting e-process early-stop wager. */
+	readonly wager?: StudySeriesWager
 }
 
 /** Names how a grader establishes a criterion. */

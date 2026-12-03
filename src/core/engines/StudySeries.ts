@@ -7,16 +7,28 @@ import type {
 	StudyScenario,
 	StudySeriesEvent,
 	StudySeriesOptions,
+	StudySeriesOutcome,
+	StudySeriesStatus,
+	StudySeriesWager,
 	StudySessionInterface,
 	StudySinkInterface,
 	StudyTrial,
+	StudyWager,
 } from '../types.js'
 import type { StudyMeterEvent, StudyScopeInterface } from './types.js'
 import { Budget } from '@orkestrel/budget'
-import { canonicalStringify, cloneJSONValue } from '@orkestrel/contract'
+import { canonicalStringify, cloneJSONValue, isArray, isRecord } from '@orkestrel/contract'
+import { STUDY_WAGER_START } from '../constants.js'
 import { isStudyError, StudyError } from '../errors.js'
-import { buildStudySchedule, filterStudySchedule } from '../helpers.js'
-import { isStudyAllowance, isStudyProduct } from '../validators.js'
+import { advanceStudyWager, buildStudySchedule, filterStudySchedule } from '../helpers.js'
+import {
+	isStudyAllowance,
+	isStudyProduct,
+	isStudySeriesBudget,
+	isStudyUsage,
+	isStudyWager,
+	isStudyWagerOptions,
+} from '../validators.js'
 import { computeStudyOutputStop, readStudyFailure } from './helpers.js'
 import { StudyControl } from './StudyControl.js'
 import { StudyDeadline } from './StudyDeadline.js'
@@ -36,6 +48,7 @@ import { StudyTrialLease } from './StudyTrialLease.js'
 export class StudySeries {
 	#options: StudySeriesOptions
 	#executed = false
+	#outcome: StudySeriesOutcome | undefined
 
 	/** Owns the declared inputs while retaining the concrete driver and custody store.
 	 * @param options - Frozen manifest, concrete adapters, and parent cancellation.
@@ -44,10 +57,15 @@ export class StudySeries {
 		this.#options = { ...options, manifest: structuredClone(options.manifest) }
 	}
 
-	/** Runs every declared trial once and retains explicit unexecuted observations after failure.
+	/** Reports the terminal group outcome after `execute` finishes. */
+	get outcome(): StudySeriesOutcome | undefined {
+		return this.#outcome
+	}
+
+	/** Runs scheduled pending trials inside optional budget, resume, and wager bounds, retaining explicit unexecuted observations after failure.
 	 * Custody rejection leaves the run unsealed; callers must seal only a fulfilled execution.
 	 * @returns Ordered terminal attempts without task success labels.
-	 * @throws Thrown for invalid configuration or failed or timed out custody operations.
+	 * @throws Thrown when configuration is invalid or custody operations fail or time out.
 	 */
 	async execute(): Promise<readonly StudyAttempt[]> {
 		if (this.#executed) throw new StudyError('CONFIG', 'Study series can execute only once')
@@ -62,6 +80,20 @@ export class StudySeries {
 			canonicalStringify(expected) !== canonicalStringify(manifest.schedule)
 		)
 			throw new StudyError('CONFIG', 'Study manifest schedule or bounds are invalid')
+		const budget = this.#options.budget
+		if (budget !== undefined && !isStudySeriesBudget(budget))
+			throw new StudyError('CONFIG', 'Study series budget is invalid')
+		const wagerConfig = this.#options.wager
+		if (
+			wagerConfig !== undefined &&
+			(!isRecord(wagerConfig) ||
+				typeof wagerConfig.observe !== 'function' ||
+				(wagerConfig.options !== undefined && !isStudyWagerOptions(wagerConfig.options)) ||
+				(wagerConfig.initial !== undefined && !isStudyWager(wagerConfig.initial)) ||
+				(wagerConfig.notify !== undefined && typeof wagerConfig.notify !== 'function'))
+		)
+			throw new StudyError('CONFIG', 'Study wager configuration is invalid')
+		const resumedById = this.#validateResume(this.#options.resume)
 		const control = new StudyControl(this.#options.signal)
 		const scope = new StudyScope({ limit: manifest.bounds.series, control, label: 'Series' })
 		const deadline = new StudyDeadline({
@@ -84,11 +116,74 @@ export class StudySeries {
 			total: manifest.schedule.length,
 			goals,
 		})
-		const attempts: StudyAttempt[] = []
+		const initialWager =
+			wagerConfig === undefined ? undefined : (wagerConfig.initial ?? STUDY_WAGER_START)
+		const steps: Array<{
+			readonly trial: StudyTrial
+			readonly category: 'resumed' | 'executed' | 'budget-exhausted' | 'early-stopped'
+			readonly attempt: StudyAttempt | undefined
+			readonly wager: StudyWager | undefined
+		}> = []
 		try {
-			for (const [index, trial] of manifest.schedule.entries())
-				attempts.push(await this.#executeTrial(trial, index, control, scope, output, deadline))
+			for (const [index, trial] of manifest.schedule.entries()) {
+				const priorStep = steps[steps.length - 1]
+				const currentWager = priorStep === undefined ? initialWager : priorStep.wager
+				const priorStopped =
+					priorStep?.category === 'early-stopped' || currentWager?.stopped === true
+				const priorBudgeted = priorStep?.category === 'budget-exhausted'
+				const executedCount = steps.filter((step) => step.category === 'executed').length
+				const priorAttempt = resumedById.get(trial.id)
+				if (priorAttempt !== undefined) {
+					steps.push(
+						Object.freeze({
+							trial,
+							category: 'resumed',
+							attempt: priorAttempt,
+							wager: currentWager,
+						}),
+					)
+					continue
+				}
+				if (priorStopped) {
+					steps.push(
+						Object.freeze({
+							trial,
+							category: 'early-stopped',
+							attempt: undefined,
+							wager: currentWager,
+						}),
+					)
+					continue
+				}
+				if (
+					priorBudgeted ||
+					(budget?.trials !== undefined && executedCount >= budget.trials) ||
+					(budget?.duration !== undefined && performance.now() - started >= budget.duration) ||
+					((budget !== undefined || wagerConfig !== undefined) && control.failure !== undefined)
+				) {
+					steps.push(
+						Object.freeze({
+							trial,
+							category: 'budget-exhausted',
+							attempt: undefined,
+							wager: currentWager,
+						}),
+					)
+					continue
+				}
+				const attempt = await this.#executeTrial(trial, index, control, scope, output, deadline)
+				const nextWager = this.#stepWager(wagerConfig, currentWager, attempt, index)
+				steps.push(
+					Object.freeze({
+						trial,
+						category: 'executed',
+						attempt,
+						wager: nextWager,
+					}),
+				)
+			}
 		} finally {
+			const attempts = steps.flatMap((step) => (step.attempt === undefined ? [] : [step.attempt]))
 			const completed = attempts.filter((attempt) => attempt.failure === undefined).length
 			this.#emit({
 				event: 'done',
@@ -100,7 +195,113 @@ export class StudySeries {
 			scope.close()
 			control.close()
 		}
-		return Object.freeze(attempts)
+		const attempts = Object.freeze(
+			steps.flatMap((step) => (step.attempt === undefined ? [] : [step.attempt])),
+		)
+		const executed = Object.freeze(
+			steps.filter((step) => step.category === 'executed').map((step) => step.trial),
+		)
+		const resumed = Object.freeze(
+			steps.filter((step) => step.category === 'resumed').map((step) => step.trial),
+		)
+		const pending = Object.freeze(
+			steps
+				.filter((step) => step.category === 'early-stopped' || step.category === 'budget-exhausted')
+				.map((step) => step.trial),
+		)
+		const finalWager = steps.reduce<StudyWager | undefined>(
+			(_latest, step) => step.wager,
+			initialWager,
+		)
+		const status: StudySeriesStatus = attempts.some((attempt) => attempt.failure !== undefined)
+			? 'operational-failure'
+			: pending.length > 0 && steps.some((step) => step.category === 'early-stopped')
+				? 'early-stopped'
+				: pending.length > 0
+					? 'budget-exhausted'
+					: 'completed'
+		this.#outcome = Object.freeze({
+			status,
+			attempts,
+			executed,
+			resumed,
+			pending,
+			wager: finalWager,
+		})
+		return attempts
+	}
+
+	#stepWager(
+		wagerConfig: StudySeriesWager | undefined,
+		currentWager: StudyWager | undefined,
+		attempt: StudyAttempt,
+		index: number,
+	): StudyWager | undefined {
+		if (wagerConfig === undefined || currentWager === undefined || attempt.failure !== undefined)
+			return currentWager
+		const observation = wagerConfig.observe(attempt, index)
+		if (observation === undefined) return currentWager
+		const updated = advanceStudyWager(currentWager, observation, wagerConfig.options)
+		try {
+			wagerConfig.notify?.(updated, attempt)
+		} catch {
+			// Early-stop callback faults never alter execution custody.
+		}
+		return updated
+	}
+
+	#validateResume(resume: readonly StudyAttempt[] | undefined): ReadonlyMap<string, StudyAttempt> {
+		if (resume === undefined) return new Map()
+		if (!isArray(resume)) throw new StudyError('CONFIG', 'Study resume list must be an array')
+		const schedule = new Map(this.#options.manifest.schedule.map((trial) => [trial.id, trial]))
+		const scenarios = new Map(
+			this.#options.manifest.scenarios.map((scenario) => [scenario.id, scenario]),
+		)
+		const pairs = resume.map((candidate) => {
+			if (
+				!isRecord(candidate) ||
+				!isRecord(candidate.trial) ||
+				typeof candidate.trial.id !== 'string'
+			)
+				throw new StudyError('CONFIG', 'Resumed study attempt is invalid')
+			const scheduled = schedule.get(candidate.trial.id)
+			const scenario = scenarios.get(scheduled?.scenario ?? '')
+			if (
+				scheduled === undefined ||
+				scenario === undefined ||
+				canonicalStringify(candidate.trial) !== canonicalStringify(scheduled) ||
+				candidate.executed !== true ||
+				candidate.failure !== undefined ||
+				!Number.isSafeInteger(candidate.duration) ||
+				candidate.duration < 0 ||
+				!isArray(candidate.observations) ||
+				candidate.observations.length !== scenario.goals.length ||
+				candidate.observations.some(
+					(observation, goalIndex) =>
+						!isRecord(observation) ||
+						observation.goal !== scenario.goals[goalIndex]?.id ||
+						observation.executed !== true ||
+						observation.failure !== undefined ||
+						!Number.isSafeInteger(observation.duration) ||
+						observation.duration < 0 ||
+						!isArray(observation.usage) ||
+						!observation.usage.every(isStudyUsage) ||
+						!isStudyProduct(observation.product),
+				)
+			)
+				throw new StudyError(
+					'CONFIG',
+					`Resumed study attempt is invalid or foreign: ${candidate.trial.id}`,
+				)
+			return [
+				scheduled.id,
+				Object.freeze({ ...structuredClone(candidate), failure: undefined }),
+			] as const
+		})
+		const result = new Map(pairs)
+		if (result.size !== pairs.length)
+			throw new StudyError('CONFIG', 'Resumed study attempts repeat a scheduled trial')
+		return result
 	}
 
 	async #executeTrial(

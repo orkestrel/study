@@ -22,7 +22,7 @@ export const STUDY_PLACEMENT_OPTIONS: readonly string[] = Object.freeze(['num_gp
 /** Defines the complete public CLI reference shared by help and grammar diagnostics. */
 export const STUDY_COMMAND_HELP = `study check <study> [--profile <name>] [--closure <directory>] [--extend <result>] [--trial <name>] [--goals <first>..<last>] [--seed <result>:<trial>:<goal>]
 study freeze <study> --profile <name> --to <directory>
-study execute <study> [--profile <name>] [--out <path>] [--expected <sha256>] [--closure <directory>] [--trace <path>] [--extend <result> | --replay <result> --prefix <JSON trial counts> --offline <true|false> | --replay <result> --roles <JSON roles> --offline <true|false>] [--trial <name>] [--goals <first>..<last>] [--seed <result>:<trial>:<goal>]
+study execute <study> [--profile <name>] [--out <path>] [--expected <sha256>] [--closure <directory>] [--trace <path>] [--budget <ms>] [--resume <result>] [--extend <result> | --replay <result> --prefix <JSON trial counts> --offline <true|false> | --replay <result> --roles <JSON roles> --offline <true|false>] [--trial <name>] [--goals <first>..<last>] [--seed <result>:<trial>:<goal>]
 study grade <result> --rubric <path>
 study label <result> --assessment <sha256> --labels <path>
 study report <result> --assessment <sha256>
@@ -42,6 +42,8 @@ Output directories must be new; existing results are never overwritten.
 --closure selects retained artifacts. Replay requires explicit prefix counts or roles, and offline behavior.
 --roles serves a listed role's request whose path, method, and body bytes equal a recorded attempt's.
 --extend continues a sealed open recording with further goals; the profile can omit a daemon.
+--budget pauses execution cleanly between trials after elapsed time reaches the millisecond allowance.
+--resume continues an unsealed execution directory without re-running completed trials.
 progress --follow streams live trial, goal, and evidence advances in ndjson or text until seal.json arrives.
 history groups the sealed results under a directory by fingerprint, with costs, spread, and an estimate.
 check carries --extend into next and binds the ancestor seal into its fingerprint.

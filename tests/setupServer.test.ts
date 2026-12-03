@@ -162,6 +162,7 @@ import {
 	readStudyDistributionCore,
 	readStudyDistributionVersion,
 	checkStudyDistributionControl,
+	readStudyDistributionAgentIsolation,
 	readStudyDistributionErrors,
 	createUnreadableArtifactDestination,
 	createStudyChannelHandler,
@@ -1936,5 +1937,51 @@ describe('study artifact, channel, progress, label, keyed replay, and mutation h
 			observed: { disposition: 'serve-recorded', source: 'replay' },
 		})
 		expect(await observeKeyedReplayCases([replaySubject])).toHaveLength(1)
+	})
+
+	it('detects clean vs leaked @orkestrel/agent dependencies and bundle imports on distribution stages', () => {
+		const scratch = createScratch()
+		try {
+			const installed = scratch.ensure('consumer/node_modules/@orkestrel/study')
+			scratch.write(
+				'consumer/node_modules/@orkestrel/study/package.json',
+				JSON.stringify({ name: '@orkestrel/study', dependencies: {} }),
+			)
+			scratch.write(
+				'consumer/node_modules/@orkestrel/study/dist/src/server/index.js',
+				'export const ok = true\n',
+			)
+			const stage: DistributionStage = {
+				consumer: join(scratch.path, 'consumer'),
+				installed,
+				archives: [],
+				entries: [],
+				subpaths: ['.'],
+				undeclared: [],
+				excluded: [],
+				targets: [],
+			}
+			expect(readStudyDistributionAgentIsolation(stage)).toEqual({
+				dependencyDeclared: false,
+				runtimeImports: [],
+			})
+			scratch.write(
+				'consumer/node_modules/@orkestrel/study/package.json',
+				JSON.stringify({
+					name: '@orkestrel/study',
+					dependencies: { '@orkestrel/agent': '^0.0.52' },
+				}),
+			)
+			scratch.write(
+				'consumer/node_modules/@orkestrel/study/dist/src/server/index.cjs',
+				'const a = require("@orkestrel/agent")\n',
+			)
+			expect(readStudyDistributionAgentIsolation(stage)).toEqual({
+				dependencyDeclared: true,
+				runtimeImports: ['dist/src/server/index.cjs'],
+			})
+		} finally {
+			scratch.destroy()
+		}
 	})
 })

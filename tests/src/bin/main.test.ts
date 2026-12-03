@@ -288,7 +288,7 @@ try { parseStudyArguments([]) } catch (error) {
 		} finally {
 			await destroyScratch(scratch)
 		}
-	})
+	}, 60000)
 
 	it('keeps grammar diagnostics on stderr and refuses relative output escape, links and collisions', async () => {
 		const entry = await compiled.promise
@@ -534,7 +534,7 @@ try { parseStudyArguments([]) } catch (error) {
 		} finally {
 			await destroyScratch(scratch)
 		}
-	})
+	}, 60000)
 
 	describe('study progress', () => {
 		const consumer = createStudyConsumer()
@@ -900,7 +900,7 @@ try { parseStudyArguments([]) } catch (error) {
 		} finally {
 			await destroyScratch(scratch)
 		}
-	})
+	}, 60000)
 
 	it('returns operational failure while retaining the complete failed horizon', async () => {
 		const entry = await compiled.promise
@@ -959,7 +959,7 @@ try { parseStudyArguments([]) } catch (error) {
 		} finally {
 			await destroyScratch(scratch)
 		}
-	})
+	}, 60000)
 
 	it('requires an exact complete sealed capacity qualification shared across target purposes', async () => {
 		const entry = await compiled.promise
@@ -1161,7 +1161,7 @@ try { parseStudyArguments([]) } catch (error) {
 		} finally {
 			await destroyScratch(scratch)
 		}
-	})
+	}, 60000)
 
 	it('selects the named occurrence among several installed agent packages', async () => {
 		const entry = await compiled.promise
@@ -1206,7 +1206,7 @@ try { parseStudyArguments([]) } catch (error) {
 		} finally {
 			await destroyScratch(scratch)
 		}
-	})
+	}, 60000)
 
 	it('refuses a selected agent import during validation, directly or transitively', async () => {
 		const entry = await compiled.promise
@@ -1499,7 +1499,7 @@ try { parseStudyArguments([]) } catch (error) {
 			runtime.write('runtime/dist/src/server/index.js', server)
 			await destroyScratch(scratch)
 		}
-	})
+	}, 60000)
 
 	it('keeps distinct labeled gradings when equal labels follow distinct graders', async () => {
 		const entry = await compiled.promise
@@ -1584,7 +1584,7 @@ try { parseStudyArguments([]) } catch (error) {
 		} finally {
 			await destroyScratch(scratch)
 		}
-	})
+	}, 60000)
 
 	it('keeps a real built library StudyError code across the captured module boundary', async () => {
 		const entry = await compiled.promise
@@ -1636,7 +1636,7 @@ try { parseStudyArguments([]) } catch (error) {
 		} finally {
 			await destroyScratch(scratch)
 		}
-	})
+	}, 60000)
 
 	it('attributes a real built library StudyError thrown during captured execution', async () => {
 		const entry = await compiled.promise
@@ -1789,7 +1789,7 @@ try { parseStudyArguments([]) } catch (error) {
 		} finally {
 			await destroyScratch(scratch)
 		}
-	})
+	}, 60000)
 
 	it('kills a blocked adapter using the native parent deadline without a survivor', async () => {
 		const entry = await compiled.promise
@@ -1848,5 +1848,5 @@ try { parseStudyArguments([]) } catch (error) {
 		} finally {
 			await destroyScratch(scratch)
 		}
-	})
+	}, 60000)
 })

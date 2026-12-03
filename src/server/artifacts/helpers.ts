@@ -7,16 +7,18 @@ import type {
 	ArtifactInventory,
 	ArtifactLoaderOptions,
 } from './types.js'
-import { isRecord, isString, parseJSON } from '@orkestrel/contract'
+import { attempt, isRecord, isString, parseJSON } from '@orkestrel/contract'
 import {
 	closeSync,
 	fstatSync,
 	lstatSync,
 	openSync,
 	opendirSync,
+	readFileSync,
 	readSync,
 	realpathSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { containsArtifact, encodeStudyJSON, hashStudyBytes } from '../helpers.js'
 import {
@@ -500,4 +502,103 @@ export function readArtifact(path: string, maximum = ARTIFACT_FILE_BYTES): Artif
 	} finally {
 		closeSync(descriptor)
 	}
+}
+
+/** Collects explicit roots alongside non-symlink transitive `node_modules/@orkestrel/*` dependencies contained within them.
+ * @param roots - Explicitly admitted canonical package roots.
+ * @returns Explicit roots followed by discovered transitive `@orkestrel/*` package roots inside those roots.
+ * @example
+ * ```ts
+ * import { resolveArtifactRuntimeRoots } from '@orkestrel/study/server'
+ *
+ * resolveArtifactRuntimeRoots([]) // []
+ * ```
+ */
+export function resolveArtifactRuntimeRoots(roots: readonly string[]): readonly string[] {
+	const admitted = [...roots]
+	const pending = [...roots]
+	const seen = new Set<string>()
+	while (pending.length > 0) {
+		const root = pending.pop()
+		if (root === undefined || seen.has(root)) continue
+		seen.add(root)
+		if (!isAbsolute(root) || resolve(root) !== root) continue
+		const manifest = join(root, 'package.json')
+		const parsed = attempt((): unknown => JSON.parse(readFileSync(manifest, 'utf8')))
+		if (!parsed.success || !isRecord(parsed.value) || !isRecord(parsed.value.dependencies)) continue
+		const resolved = attempt(() => createRequire(manifest))
+		if (!resolved.success) continue
+		for (const dependency of Object.keys(parsed.value.dependencies)) {
+			if (!dependency.startsWith('@orkestrel/')) continue
+			const direct = attempt(() =>
+				dirname(realpathSync(resolved.value.resolve(`${dependency}/package.json`))),
+			)
+			const ancestorLookup = direct.success
+				? direct
+				: attempt(() => {
+						const parts = dependency.split('/')
+						const driveRoot = parse(root).root
+						const tail = root
+							.slice(driveRoot.length)
+							.split(sep)
+							.filter((part) => part.length > 0)
+						const ancestors = Array.from({ length: tail.length + 1 }, (_, offset) =>
+							join(driveRoot, ...tail.slice(0, tail.length - offset)),
+						)
+						const found = ancestors.find((directory) => {
+							const candidate = join(directory, 'node_modules', ...parts, 'package.json')
+							const present = attempt(
+								() => lstatSync(candidate).isFile() || lstatSync(candidate).isSymbolicLink(),
+							)
+							return present.success && present.value
+						})
+						if (found === undefined) throw new Error(`Missing package manifest for ${dependency}`)
+						return dirname(realpathSync(join(found, 'node_modules', ...parts, 'package.json')))
+					})
+			if (!ancestorLookup.success) continue
+			const target = ancestorLookup.value
+			if (admitted.includes(target)) {
+				pending.push(target)
+				continue
+			}
+			const contained = roots.some((trusted) => {
+				if (
+					!isAbsolute(trusted) ||
+					resolve(trusted) !== trusted ||
+					!containsArtifact(trusted, target)
+				)
+					return false
+				const relativeRoot = relative(trusted, target).split(sep).join('/')
+				if (
+					!/^(?:node_modules\/@orkestrel\/[^/]+\/)*node_modules\/@orkestrel\/[^/]+$/.test(
+						relativeRoot,
+					) ||
+					!relativeRoot.endsWith(`/${dependency}`)
+				)
+					return false
+				const segments = relativeRoot.split('/')
+				const clean = attempt(
+					() =>
+						segments.every(
+							(_segment, index) =>
+								!lstatSync(join(trusted, ...segments.slice(0, index + 1))).isSymbolicLink(),
+						) && realpathSync(join(trusted, ...segments)) === target,
+				)
+				return clean.success && clean.value
+			})
+			if (!contained) continue
+			const candidateManifest = attempt((): unknown =>
+				JSON.parse(readFileSync(join(target, 'package.json'), 'utf8')),
+			)
+			if (
+				!candidateManifest.success ||
+				!isRecord(candidateManifest.value) ||
+				candidateManifest.value.name !== dependency
+			)
+				continue
+			admitted.push(target)
+			pending.push(target)
+		}
+	}
+	return Object.freeze(admitted)
 }

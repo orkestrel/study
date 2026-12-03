@@ -88,6 +88,8 @@ export class StudyLauncher {
 				request.profile,
 				...(request.out === undefined ? [] : ['--out', request.out]),
 				...(request.trace === undefined ? [] : ['--trace', request.trace]),
+				...(request.budget === undefined ? [] : ['--budget', String(request.budget)]),
+				...(request.resume === undefined ? [] : ['--resume', request.resume]),
 				...(request.extend === undefined ? [] : ['--extend', request.extend]),
 				...(request.closure === undefined ? [] : ['--closure', request.closure]),
 				...(request.replay === undefined

@@ -33,6 +33,10 @@ export interface StudyResultStoreInterface extends StudyStoreInterface {
 	 * @returns A promise that resolves after the manifest is synchronized.
 	 */
 	create(): Promise<void>
+	/** Verifies and adopts an unsealed execution directory so completed trials stay preserved across resumed runs.
+	 * @returns Completed valid attempts already persisted on disk in schedule order.
+	 */
+	resume(): Promise<readonly StudyAttempt[]>
 	/** Seals a complete terminal population with its exact execution-byte inventory.
 	 * @returns The synchronized execution seal.
 	 */

@@ -462,7 +462,51 @@ export class StudyCommand {
 		signal.throwIfAborted()
 		const parent = await this.#temporary()
 		signal.throwIfAborted()
-		const directory = request.out === undefined ? join(parent, id) : this.#file(request.out)
+		const resumedView =
+			request.resume === undefined
+				? undefined
+				: await readStudyResult(this.#location(request.resume)).catch((error: unknown) => {
+						if (matchesSystemError(error, 'ENOENT'))
+							throw new StudyError(
+								'CUSTODY',
+								`Selected resume result is missing: ${request.resume ?? ''}`,
+							)
+						throw error
+					})
+		if (resumedView !== undefined && resumedView.status === 'sealed')
+			throw new StudyError('CUSTODY', 'Resumed result is already sealed')
+		if (resumedView !== undefined && resumedView.manifest === undefined)
+			throw new StudyError('CUSTODY', 'Resumed result has no execution manifest')
+		const priorManifest = resumedView?.manifest
+		if (
+			priorManifest !== undefined &&
+			(canonicalStringify(priorManifest.definition) !==
+				canonicalStringify(preparation.definition) ||
+				canonicalStringify(priorManifest.scenarios) !== canonicalStringify(segment.scenarios) ||
+				canonicalStringify(priorManifest.schedule) !== canonicalStringify(segment.schedule) ||
+				canonicalStringify(priorManifest.bounds) !==
+					canonicalStringify(preparation.profile.bounds) ||
+				canonicalStringify(priorManifest.record) !==
+					canonicalStringify(preparation.profile.record) ||
+				canonicalStringify(priorManifest.selection) !== canonicalStringify(segment.selection) ||
+				canonicalStringify(priorManifest.ancestor) !== canonicalStringify(ancestor) ||
+				canonicalStringify(priorManifest.keyed) !== canonicalStringify(keyed?.source) ||
+				priorManifest.identity.runtime !== preparation.identity.runtime ||
+				priorManifest.identity.content !== preparation.identity.content ||
+				priorManifest.identity.profile !== preparation.identity.profile ||
+				priorManifest.identity.fixtures !== preparation.identity.fixtures ||
+				priorManifest.identity.agent !== preparation.identity.agent ||
+				priorManifest.identity.subject !== preparation.identity.subject ||
+				priorManifest.identity.provider !== preparation.identity.provider ||
+				priorManifest.identity.instrument !== preparation.identity.instrument)
+		)
+			throw new StudyError('CONFIG', 'Resumed execution declaration or identity changed')
+		const directory =
+			resumedView !== undefined
+				? resumedView.directory
+				: request.out === undefined
+					? join(parent, id)
+					: this.#file(request.out)
 		const tracePath = request.trace === undefined ? undefined : this.#file(request.trace)
 		if (tracePath !== undefined && isStudyContainedPath(directory, tracePath))
 			throw new StudyError('CONFIG', '--trace path cannot fall inside the result directory')
@@ -493,7 +537,15 @@ export class StudyCommand {
 		})
 		const scratch = await mkdtemp(join(parent, 'scratch-'))
 		try {
+			const priorStore =
+				priorManifest === undefined
+					? undefined
+					: new StudyResultStore({ directory, manifest: priorManifest })
+			const resumed = priorStore === undefined ? undefined : await priorStore.resume()
+			const resumedIds = new Set((resumed ?? []).map((entry) => entry.trial.id))
+			const pendingSchedule = segment.schedule.filter((trial) => !resumedIds.has(trial.id))
 			const daemon =
+				pendingSchedule.length === 0 ||
 				preparation.profile.provider?.daemon === undefined ||
 				replay?.offline === true ||
 				keyed?.offline === true
@@ -516,7 +568,7 @@ export class StudyCommand {
 							? undefined
 							: relative(base, provider.entry).split(sep).join('/'),
 				}
-				const manifest: StudyManifest = {
+				const manifest: StudyManifest = priorManifest ?? {
 					id,
 					created: new Date().toISOString(),
 					definition: preparation.definition,
@@ -544,14 +596,14 @@ export class StudyCommand {
 						...(startup === undefined ? {} : { daemon: JSON.stringify(startup) }),
 					},
 				}
-				const store = new StudyResultStore({ directory, manifest })
-				await store.create()
+				const store = priorStore ?? new StudyResultStore({ directory, manifest })
+				if (priorStore === undefined) await store.create()
 				const destinations =
 					preparation.profile.record === undefined
 						? undefined
 						: Object.fromEntries(
 								await Promise.all(
-									manifest.schedule.map(async (trial) => {
+									pendingSchedule.map(async (trial) => {
 										const scenario = segment.scenarios.find((entry) => entry.id === trial.scenario)
 										if (scenario === undefined)
 											throw new StudyError('CONFIG', 'Recording scenario is absent')
@@ -597,23 +649,68 @@ export class StudyCommand {
 					...(keyed === undefined ? {} : { keyed: keyed.selection }),
 					...(daemon === undefined ? {} : { prepare: daemon.prepare.bind(daemon) }),
 				})
-				const attempts = await new StudySeries({
+				const series = new StudySeries({
 					manifest,
 					driver,
 					store,
 					signal,
 					observer: (event) => presenter.series(event),
 					...(segment.seed === undefined ? {} : { seed: segment.seed }),
-				}).execute()
+					...(request.budget === undefined ? {} : { budget: { duration: request.budget } }),
+					...(resumed === undefined ? {} : { resume: resumed }),
+				})
+				await series.execute()
+				const outcome = series.outcome
+				if (outcome === undefined) throw new StudyError('FAULT', 'Execution outcome is absent')
 				await daemon?.stop()
 				preparation.artifacts.verify()
+				if (outcome.pending.length > 0) {
+					return valueToWire({
+						command: 'execute',
+						status: outcome.status,
+						result: manifest.id,
+						path: directory,
+						completed: outcome.attempts.length,
+						pending: outcome.pending.length,
+						remaining: outcome.pending.map((trial) => trial.id),
+						fingerprint,
+						next: [
+							'execute',
+							preparation.definition.name,
+							'--profile',
+							preparation.profile.name,
+							'--expected',
+							fingerprint,
+							...(preparation.closure === undefined
+								? []
+								: ['--closure', preparation.closure.closure.destination]),
+							'--resume',
+							directory,
+							...(request.budget === undefined ? [] : ['--budget', String(request.budget)]),
+							...(request.trial === undefined ? [] : ['--trial', request.trial]),
+							...(request.goals === undefined
+								? []
+								: ['--goals', request.goals.first + '..' + request.goals.last]),
+							...(request.seed === undefined
+								? []
+								: [
+										'--seed',
+										this.#location(request.seed.result) +
+											':' +
+											request.seed.trial +
+											':' +
+											request.seed.goal,
+									]),
+						],
+					})
+				}
 				const seal = await store.seal()
 				return valueToWire({
 					command: 'execute',
-					status: attempts.some((attempt) => attempt.failure !== undefined)
+					status: outcome.attempts.some((attempt) => attempt.failure !== undefined)
 						? 'operational-failure'
 						: 'completed',
-					result: id,
+					result: manifest.id,
 					path: directory,
 					seal: seal.id,
 					fingerprint,

@@ -1,4 +1,4 @@
-import type { StudyLabelSheet } from '../../../src/core/types.js'
+import type { StudyLabelSheet, StudyWager } from '../../../src/core/types.js'
 import { createRecorder, requireValue } from '@orkestrel/test'
 import { studyStopToJSON } from '../../../src/core/helpers.js'
 import {
@@ -37,6 +37,12 @@ import {
 	buildStudyRubric,
 	buildStudyScenario,
 } from '../../setupStudy.js'
+import {
+	STUDY_WAGER_ALPHA,
+	STUDY_WAGER_RATE,
+	STUDY_WAGER_START,
+} from '../../../src/core/constants.js'
+import { advanceStudyWager } from '../../../src/core/helpers.js'
 
 describe('Study core helpers', () => {
 	it('omits undefined entries in order and keeps falsy declared values', () => {
@@ -682,6 +688,98 @@ describe('scanStudyLabelSheetFaults', () => {
 			}
 			expect(scanStudyLabelSheetFaults(labels)).toEqual(
 				paths.map((path) => `${path}: repeats its trial and criterion`),
+			)
+		}
+	})
+})
+
+describe('advanceStudyWager', () => {
+	it('exposes frozen default sequential e-process constants matching alpha = 0.05 and rate = 0.5', () => {
+		expect(STUDY_WAGER_ALPHA).toBe(0.05)
+		expect(STUDY_WAGER_RATE).toBe(0.5)
+		expect(Object.isFrozen(STUDY_WAGER_START)).toBe(true)
+		expect(STUDY_WAGER_START).toEqual({
+			observations: 0,
+			events: 0,
+			wealth: 1,
+			evidence: 0,
+			stopped: false,
+		})
+	})
+
+	it('updates wealth through Krichevsky-Trofimov plug-in Kelly sizing for booleans and [0, 1] scalars', () => {
+		const step1 = advanceStudyWager(STUDY_WAGER_START, true)
+		expect(Object.isFrozen(step1)).toBe(true)
+		expect(step1).toEqual({
+			observations: 1,
+			events: 1,
+			wealth: 1,
+			evidence: 0,
+			stopped: false,
+		})
+		const step2 = advanceStudyWager(step1, true)
+		expect(step2.observations).toBe(2)
+		expect(step2.events).toBe(2)
+		expect(step2.wealth).toBeCloseTo(1.5, 12)
+		expect(step2.evidence).toBeCloseTo(Math.log(1.5), 12)
+		expect(step2.stopped).toBe(false)
+
+		const fractional = advanceStudyWager(STUDY_WAGER_START, 0.75, { rate: 0.25, alpha: 0.1 })
+		expect(fractional.observations).toBe(1)
+		expect(fractional.events).toBe(0.75)
+		expect(fractional.wealth).toBeGreaterThan(1)
+		expect(fractional.evidence).toBeCloseTo(Math.log(fractional.wealth), 12)
+		expect(fractional.stopped).toBe(false)
+	})
+
+	it('stops after wealth crosses 1 / alpha and freezes subsequent updates', () => {
+		const steps = Array.from({ length: 12 }, () => true)
+		const terminal = steps.reduce(
+			(wager, observation) => advanceStudyWager(wager, observation, { rate: 0.1, alpha: 0.05 }),
+			STUDY_WAGER_START,
+		)
+		expect(terminal.stopped).toBe(true)
+		expect(terminal.wealth).toBeGreaterThanOrEqual(20)
+		expect(terminal.observations).toBeLessThan(12)
+		const afterStop = advanceStudyWager(terminal, false, { rate: 0.1, alpha: 0.05 })
+		expect(afterStop).toEqual(terminal)
+	})
+
+	it('controls anytime false stops on null-rate alternation while keeping positive finite wealth', () => {
+		const draws = Array.from({ length: 200 }, (_, index) => index % 2 === 0)
+		const finalWager = draws.reduce(
+			(wager, observation) => advanceStudyWager(wager, observation),
+			STUDY_WAGER_START,
+		)
+		expect(finalWager.observations).toBe(200)
+		expect(finalWager.events).toBe(100)
+		expect(finalWager.wealth).toBeGreaterThan(0)
+		expect(Number.isFinite(finalWager.evidence)).toBe(true)
+		expect(finalWager.stopped).toBe(false)
+	})
+
+	it('refuses invalid wager states, out-of-range observations, malformed options, and throwing accessors with CONFIG', () => {
+		const throwing: StudyWager = { ...STUDY_WAGER_START }
+		Object.defineProperty(throwing, 'wealth', {
+			enumerable: true,
+			get: () => {
+				throw new Error('boom')
+			},
+		})
+		const badCases = [
+			[{ ...STUDY_WAGER_START, wealth: 0 }, true, undefined],
+			[STUDY_WAGER_START, -0.01, undefined],
+			[STUDY_WAGER_START, 1.01, undefined],
+			[STUDY_WAGER_START, Number.NaN, undefined],
+			[STUDY_WAGER_START, Number.POSITIVE_INFINITY, undefined],
+			[STUDY_WAGER_START, true, { rate: 0 }],
+			[STUDY_WAGER_START, true, { alpha: 1 }],
+			[throwing, true, undefined],
+		] as const
+		for (const [wager, observation, options] of badCases) {
+			expect(() => advanceStudyWager(wager, observation, options)).toThrow(StudyError)
+			expect(() => advanceStudyWager(wager, observation, options)).toThrow(
+				expect.objectContaining({ code: 'CONFIG' }),
 			)
 		}
 	})

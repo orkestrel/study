@@ -1,4 +1,4 @@
-import type { StudyCause, StudyLayer, StudyRole, StudyVerdict } from './types.js'
+import type { StudyCause, StudyLayer, StudyRole, StudyVerdict, StudyWager } from './types.js'
 
 /**
  * Keys the own self-identity every study error stamps on itself.
@@ -53,3 +53,18 @@ export const STUDY_CAUSES: readonly StudyCause[] = Object.freeze([
 	'interrupted',
 	'content',
 ])
+
+/** Sets the default anytime Type-I error bound for sequential betting early stop (`wealth >= 1 / alpha`). */
+export const STUDY_WAGER_ALPHA = 0.05
+
+/** Sets the default null rate in `(0, 1)` used when an e-process wager omits `rate`. */
+export const STUDY_WAGER_RATE = 0.5
+
+/** Holds the start state of a sequential betting e-process with zero observations and unit wealth. */
+export const STUDY_WAGER_START: StudyWager = Object.freeze({
+	observations: 0,
+	events: 0,
+	wealth: 1,
+	evidence: 0,
+	stopped: false,
+})

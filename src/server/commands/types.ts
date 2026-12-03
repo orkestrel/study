@@ -81,6 +81,10 @@ export interface StudyExecutionRequest extends StudyTargetSelector, StudyExecuti
 	readonly extend?: string
 	/** Writes external NDJSON execution milestones outside the result directory. */
 	readonly trace?: string
+	/** Sets the cooperative wall-clock group budget in milliseconds before opening pending trials. */
+	readonly budget?: number
+	/** Resumes an existing unsealed execution directory without re-running completed trials. */
+	readonly resume?: string
 }
 
 /** Names the sealed source result, source trial, and goal whose checkpoint row seeds an execution. */
