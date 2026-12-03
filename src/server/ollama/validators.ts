@@ -1,10 +1,10 @@
-import type { SystemOneResponse } from '@orkestrel/agent'
 import type {
 	StudyOllamaMetadata,
 	StudyOllamaModel,
 	StudyOllamaPolicy,
 	StudyOllamaStep,
 	StudySystemOnePolicy,
+	StudySystemOneResponse,
 } from './types.js'
 import { holds, isBoolean, isFiniteNumber, isNumber, isRecord, isString } from '@orkestrel/contract'
 import { STUDY_NAME } from '@src/core'
@@ -98,7 +98,7 @@ export function isStudySystemOnePolicy(value: unknown): value is StudySystemOneP
 	)
 }
 
-/** Checks whether a value conforms to the System One response envelope with optional model and finite or null token counts.
+/** Checks whether a value conforms to the System One response envelope with optional model and nonnegative finite or null token counts.
  * @param value - The untrusted System One response candidate.
  * @returns True if the envelope carries record answers and valid optional model and usage fields; false otherwise.
  * @example
@@ -106,7 +106,7 @@ export function isStudySystemOnePolicy(value: unknown): value is StudySystemOneP
  * isStudySystemOneResponse({ answers: {}, usage: { input_tokens: null } }) // true
  * ```
  */
-export function isStudySystemOneResponse(value: unknown): value is SystemOneResponse {
+export function isStudySystemOneResponse(value: unknown): value is StudySystemOneResponse {
 	return holds(() => {
 		if (!isRecord(value)) return false
 		const { model, answers, usage } = value
@@ -115,8 +115,12 @@ export function isStudySystemOneResponse(value: unknown): value is SystemOneResp
 		if (!isRecord(usage)) return false
 		const { input_tokens: inputTokens, output_tokens: outputTokens } = usage
 		return (
-			(inputTokens === undefined || inputTokens === null || isFiniteNumber(inputTokens)) &&
-			(outputTokens === undefined || outputTokens === null || isFiniteNumber(outputTokens))
+			(inputTokens === undefined ||
+				inputTokens === null ||
+				(isFiniteNumber(inputTokens) && inputTokens >= 0)) &&
+			(outputTokens === undefined ||
+				outputTokens === null ||
+				(isFiniteNumber(outputTokens) && outputTokens >= 0))
 		)
 	})
 }

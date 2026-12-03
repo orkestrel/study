@@ -2751,7 +2751,10 @@ export function createStudyAdapter() {
 				'--budget',
 				'20',
 			])
-			expect(paused.code).toBe(0)
+			expect({
+				code: paused.code,
+				output: paused.code === 0 ? '' : paused.stdout + paused.stderr,
+			}).toEqual({ code: 0, output: '' })
 			const pausedOut = JSON.parse(paused.stdout)
 			expect(pausedOut).toMatchObject({
 				command: 'execute',
@@ -2818,4 +2821,122 @@ export function createStudyAdapter() {
 			scratch.destroy()
 		}
 	}, 90000)
+
+	it('emits --replay, --prefix, --offline, and --trace in next so printed argv resumes a paused replay run cleanly', async () => {
+		const fixture = await createStudyReplayFixture(false, false)
+		try {
+			const definition = parseJSON(fixture.scratch.read('studies/assessment/study.json') ?? '')
+			if (!isRecord(definition)) throw new Error('Expected replay study definition')
+			const rawProfile = parseJSON(fixture.scratch.read('studies/files/profiles/local.json') ?? '')
+			if (
+				!isRecord(rawProfile) ||
+				!isRecord(rawProfile.bounds) ||
+				!isRecord(rawProfile.bounds.series) ||
+				typeof rawProfile.bounds.series.bytes !== 'number'
+			)
+				throw new Error('Expected replay profile bounds')
+			fixture.scratch.write(
+				'studies/files/profiles/local.json',
+				JSON.stringify({
+					...rawProfile,
+					bounds: {
+						...rawProfile.bounds,
+						series: {
+							...rawProfile.bounds.series,
+							bytes: rawProfile.bounds.series.bytes * 4,
+						},
+					},
+				}),
+			)
+			fixture.scratch.write(
+				'studies/assessment/study.json',
+				JSON.stringify({ ...definition, order: [['small'], ['small']] }),
+			)
+			const install = new StudyInstall({ root: fixture.scratch.path, entry: fixture.entry })
+			const twoTrialSource = join(fixture.scratch.path, 'two-trial-source')
+			const recordedTwo = await install.execute(['execute', 'assessment', '--out', twoTrialSource])
+			expect({
+				code: recordedTwo.code,
+				output: recordedTwo.code === 0 ? '' : recordedTwo.stdout + recordedTwo.stderr,
+			}).toEqual({ code: 0, output: '' })
+			const sourceResult = await readStudyResult(twoTrialSource)
+			if (sourceResult.status !== 'sealed') throw new Error('Two-trial replay source did not seal')
+			const [trial0, trial1] = sourceResult.manifest.schedule
+			if (trial0 === undefined || trial1 === undefined) throw new Error('Expected two trials')
+			const history0 = await readStudyExchanges(sourceResult, trial0.id)
+			const history1 = await readStudyExchanges(sourceResult, trial1.id)
+			const prefix = JSON.stringify({
+				[trial0.id]: history0.completion.count,
+				[trial1.id]: history1.completion.count,
+			})
+			const beforeOffline = fixture.server.requests.length
+			const paused = await install.execute([
+				'execute',
+				'assessment',
+				'--out',
+				'tmp/studies/replay-paused',
+				'--replay',
+				twoTrialSource,
+				'--prefix',
+				prefix,
+				'--offline',
+				'true',
+				'--trace',
+				'tmp/replay-trace.ndjson',
+				'--budget',
+				'1',
+			])
+			expect({
+				code: paused.code,
+				output: paused.code === 0 ? '' : paused.stdout + paused.stderr,
+			}).toEqual({ code: 0, output: '' })
+			const pausedOut = JSON.parse(paused.stdout)
+			expect(pausedOut).toMatchObject({
+				command: 'execute',
+				status: 'budget-exhausted',
+				completed: 1,
+				pending: 1,
+				remaining: [trial1.id],
+			})
+			expect(pausedOut.next).toEqual(
+				expect.arrayContaining([
+					'execute',
+					'assessment',
+					'--expected',
+					pausedOut.fingerprint,
+					'--replay',
+					twoTrialSource,
+					'--prefix',
+					prefix,
+					'--offline',
+					'true',
+					'--trace',
+					join(fixture.scratch.path, 'tmp/replay-trace.ndjson'),
+					'--resume',
+					pausedOut.path,
+					'--budget',
+					'1',
+				]),
+			)
+			expect(fixture.server.requests.length).toBe(beforeOffline)
+
+			const resumed = await install.execute(pausedOut.next)
+			expect({
+				code: resumed.code,
+				output: resumed.code === 0 ? '' : resumed.stdout + resumed.stderr,
+			}).toEqual({ code: 0, output: '' })
+			const resumedOut = JSON.parse(resumed.stdout)
+			expect(resumedOut).toMatchObject({
+				command: 'execute',
+				status: 'completed',
+				result: pausedOut.result,
+				path: pausedOut.path,
+			})
+			expect(fixture.scratch.has('tmp/studies/replay-paused/seal.json')).toBe(true)
+			expect(fixture.scratch.has('tmp/replay-trace.ndjson')).toBe(true)
+			expect(fixture.server.requests.length).toBe(beforeOffline)
+		} finally {
+			await fixture.close()
+		}
+	}, 120000)
 })

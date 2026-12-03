@@ -829,6 +829,8 @@ export function isStudyWager(value: unknown): value is StudyWager {
 			isFiniteNumber(wealth) &&
 			wealth > 0 &&
 			isFiniteNumber(evidence) &&
+			Math.abs(Math.log(wealth) - evidence) <= 1e-6 &&
+			(observations > 0 || (events === 0 && wealth === 1 && evidence === 0 && !stopped)) &&
 			isBoolean(stopped)
 		)
 	})

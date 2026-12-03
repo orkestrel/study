@@ -37,6 +37,9 @@ describe('Ollama declaration guards', () => {
 			}),
 		).toBe(true)
 		expect(isStudySystemOneResponse({ answers: {}, usage: {} })).toBe(true)
+		expect(
+			isStudySystemOneResponse({ answers: {}, usage: { input_tokens: 0, output_tokens: 0 } }),
+		).toBe(true)
 		for (const invalid of [
 			undefined,
 			null,
@@ -49,6 +52,8 @@ describe('Ollama declaration guards', () => {
 			{ answers: {}, usage: null },
 			{ answers: {}, usage: [] },
 			{ answers: {}, usage: { input_tokens: '12' } },
+			{ answers: {}, usage: { input_tokens: -1 } },
+			{ answers: {}, usage: { output_tokens: -0.5 } },
 			{ answers: {}, usage: { input_tokens: Number.NaN } },
 			{ answers: {}, usage: { output_tokens: Number.POSITIVE_INFINITY } },
 		])

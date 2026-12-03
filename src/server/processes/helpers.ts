@@ -24,7 +24,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { containsArtifact, hashStudyBytes, matchesSystemError } from '../helpers.js'
-import { computeArtifactContentDigest, resolveArtifactRuntimeRoots } from '../artifacts/helpers.js'
+import { computeArtifactContentDigest, collectArtifactRuntimeRoots } from '../artifacts/helpers.js'
 import { STUDY_DRAIN_DURATION, STUDY_PACKAGE } from './constants.js'
 import { buildStudyOllamaModels } from '../ollama/helpers.js'
 import { isStudyOllamaMetadata } from '../ollama/validators.js'
@@ -541,7 +541,7 @@ export function collectStudyAncestors(directory: string): readonly string[] {
  * ```
  */
 export function validateStudyRuntime(instrument: string, roots: readonly string[]): void {
-	const admitted = new Set(resolveArtifactRuntimeRoots(roots))
+	const admitted = new Set(collectArtifactRuntimeRoots(roots))
 	const stack = [instrument]
 	const visited = new Set<string>()
 	while (stack.length > 0) {

@@ -560,7 +560,7 @@ export function computeStudyScores(
  * Advances a nonnegative anytime sequential betting e-process using Krichevsky-Trofimov plug-in Kelly sizing and Ville's stop criterion.
  * @param wager - The current e-process state.
  * @param observation - One newly observed outcome as a boolean or bounded value in `[0, 1]`.
- * @param options - Optional null rate and anytime Type-I error bound `alpha`. Default: `0.05`.
+ * @param options - Optional null rate and anytime Type-I error bound `alpha`. Default: `rate` defaults to `STUDY_WAGER_RATE` (`0.5`), `alpha` defaults to `STUDY_WAGER_ALPHA` (`0.05`).
  * @returns The updated frozen wager state, or the held stopped state after `wealth >= 1 / alpha`.
  * @throws StudyError - Thrown when the state, observation, or options are invalid.
  * @example

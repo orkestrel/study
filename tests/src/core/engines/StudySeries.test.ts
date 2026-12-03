@@ -661,7 +661,7 @@ describe('StudySeries', () => {
 			budget: { trials: 1 },
 		})
 		const attempts1 = await series1.execute()
-		const chunk1 = requireValue(series1.outcome)
+		const chunk1 = requireValue(series1.result)
 		expect(chunk1.attempts).toEqual(attempts1)
 		expect(chunk1.status).toBe('budget-exhausted')
 		expect(chunk1.executed).toEqual([trial0])
@@ -680,7 +680,7 @@ describe('StudySeries', () => {
 			resume: chunk1.attempts,
 		})
 		const attempts2 = await series2.execute()
-		const chunk2 = requireValue(series2.outcome)
+		const chunk2 = requireValue(series2.result)
 		expect(chunk2.attempts).toEqual(attempts2)
 		expect(chunk2.status).toBe('completed')
 		expect(chunk2.resumed).toEqual([trial0])
@@ -695,8 +695,8 @@ describe('StudySeries', () => {
 			driver: {
 				async open(trial): Promise<StudySessionInterface> {
 					timedOpened.handler(trial.id)
-					// delay-control: exceeds the 10ms group budget duration so the second trial pauses
-					await waitForDelay(25)
+					// delay-control: exceeds the 1ms group budget duration so the first trial still executes and the second pauses
+					await waitForDelay(20)
 					return {
 						async execute(goal): Promise<StudyProduct> {
 							return { value: goal.id, partial: false }
@@ -707,17 +707,84 @@ describe('StudySeries', () => {
 			},
 			store: createStudyStoreFixture().store,
 			signal: new AbortController().signal,
-			budget: { duration: 10 },
+			budget: { duration: 1 },
 		})
 		await timedSeries.execute()
-		const timedOutcome = requireValue(timedSeries.outcome)
-		expect(timedOutcome.status).toBe('budget-exhausted')
-		expect(timedOutcome.executed).toEqual([trial0])
-		expect(timedOutcome.pending).toEqual([trial1])
+		const timedResult = requireValue(timedSeries.result)
+		expect(timedResult.status).toBe('budget-exhausted')
+		expect(timedResult.executed).toEqual([trial0])
+		expect(timedResult.pending).toEqual([trial1])
 		expect(timedOpened.calls).toEqual([[trial0.id]])
+
+		const resumedTimedSeries = new StudySeries({
+			manifest,
+			driver: createStudyDriverFixture().driver,
+			store: createStudyStoreFixture().store,
+			signal: new AbortController().signal,
+			resume: timedResult.attempts,
+			budget: { duration: 1 },
+		})
+		await resumedTimedSeries.execute()
+		const resumedTimedResult = requireValue(resumedTimedSeries.result)
+		expect(resumedTimedResult.status).toBe('completed')
+		expect(resumedTimedResult.resumed).toEqual([trial0])
+		expect(resumedTimedResult.executed).toEqual([trial1])
+		expect(resumedTimedResult.pending).toEqual([])
 	})
 
-	it('refuses duplicate, unknown, failed, or mismatched goal resumed attempts before any driver call', async () => {
+	it('preserves failure handling and complete failed horizon after operational failure even when budget or wager is set', async () => {
+		const manifest = buildCompactCustodyManifest()
+		const [trial0, trial1] = manifest.schedule
+		if (trial0 === undefined || trial1 === undefined) throw new Error('Expected two trials')
+		const failDriver = createStudyDriverFixture({
+			execute: async () => {
+				throw new StudyError('FAULT', 'driver crashed')
+			},
+		})
+		const budgetStore = createStudyStoreFixture()
+		const budgetSeries = new StudySeries({
+			manifest,
+			driver: failDriver.driver,
+			store: budgetStore.store,
+			signal: new AbortController().signal,
+			budget: { trials: 1 },
+		})
+		const budgetAttempts = await budgetSeries.execute()
+		const budgetResult = requireValue(budgetSeries.result)
+		expect(budgetResult.status).toBe('operational-failure')
+		expect(budgetResult.pending).toEqual([])
+		expect(budgetAttempts).toHaveLength(2)
+		expect(budgetAttempts[0]?.trial.id).toBe(trial0.id)
+		expect(budgetAttempts[0]?.executed).toBe(true)
+		expect(budgetAttempts[0]?.failure).toBeDefined()
+		expect(budgetAttempts[1]?.trial.id).toBe(trial1.id)
+		expect(budgetAttempts[1]?.executed).toBe(false)
+		expect(budgetAttempts[1]?.failure).toBeDefined()
+
+		const wagerStore = createStudyStoreFixture()
+		const wagerSeries = new StudySeries({
+			manifest,
+			driver: createStudyDriverFixture({
+				execute: async () => {
+					throw new StudyError('FAULT', 'wager failure')
+				},
+			}).driver,
+			store: wagerStore.store,
+			signal: new AbortController().signal,
+			wager: {
+				observe: () => true,
+				options: { rate: 0.1, alpha: 0.05 },
+			},
+		})
+		const wagerAttempts = await wagerSeries.execute()
+		const wagerResult = requireValue(wagerSeries.result)
+		expect(wagerResult.status).toBe('operational-failure')
+		expect(wagerResult.pending).toEqual([])
+		expect(wagerAttempts).toHaveLength(2)
+		expect(wagerAttempts[1]?.executed).toBe(false)
+	})
+
+	it('refuses duplicate, unknown, failed, or mismatched goal resumed attempts and snapshots getters before validation', async () => {
 		const manifest = buildCompactCustodyManifest()
 		const driver1 = createStudyDriverFixture()
 		const chunk1Attempts = await new StudySeries({
@@ -729,6 +796,21 @@ describe('StudySeries', () => {
 		}).execute()
 		const validAttempt = requireValue(chunk1Attempts[0])
 		const foreignTrial: StudyTrial = { ...validAttempt.trial, id: 'r1-s1-foreign' }
+		const invalidReads = createRecorder<readonly []>()
+		const flippingFailure = Object.defineProperty({ ...validAttempt }, 'failure', {
+			enumerable: true,
+			get: () => {
+				invalidReads.handler()
+				return invalidReads.calls.length === 1
+					? {
+							cause: 'infrastructure' as const,
+							message: 'first read failed',
+							role: undefined,
+							stop: undefined,
+						}
+					: undefined
+			},
+		})
 		const invalidResumes = [
 			[validAttempt, validAttempt],
 			[{ ...validAttempt, trial: foreignTrial }],
@@ -744,6 +826,7 @@ describe('StudySeries', () => {
 					},
 				},
 			],
+			[flippingFailure],
 			[{ ...validAttempt, observations: validAttempt.observations.slice(0, 1) }],
 		]
 		for (const badResume of invalidResumes) {
@@ -759,9 +842,36 @@ describe('StudySeries', () => {
 			).rejects.toMatchObject({ code: 'CONFIG' })
 			expect(guardDriver.opened.calls).toEqual([])
 		}
+		expect(invalidReads.calls).toHaveLength(1)
+
+		const safeReads = createRecorder<readonly []>()
+		const validThenMutating = Object.defineProperty({ ...validAttempt }, 'failure', {
+			enumerable: true,
+			get: () => {
+				safeReads.handler()
+				return safeReads.calls.length === 1
+					? undefined
+					: {
+							cause: 'infrastructure' as const,
+							message: 'late mutation',
+							role: undefined,
+							stop: undefined,
+						}
+			},
+		})
+		const safeSeries = new StudySeries({
+			manifest,
+			driver: createStudyDriverFixture().driver,
+			store: createStudyStoreFixture().store,
+			signal: new AbortController().signal,
+			resume: [validThenMutating],
+		})
+		const safeAttempts = await safeSeries.execute()
+		expect(safeReads.calls).toHaveLength(1)
+		expect(safeAttempts[0]?.failure).toBeUndefined()
 	})
 
-	it('terminates early through opt-in sequential betting e-process, isolates callback faults, and preserves wager state', async () => {
+	it('terminates early through opt-in sequential betting e-process, isolates observe and notify faults, and enforces resume wager consistency', async () => {
 		const baseline = buildCustodyManifest()
 		const definition = {
 			...baseline.definition,
@@ -792,14 +902,14 @@ describe('StudySeries', () => {
 			},
 		})
 		await series1.execute()
-		const outcome1 = requireValue(series1.outcome)
-		expect(outcome1.status).toBe('early-stopped')
-		expect(outcome1.wager?.stopped).toBe(true)
-		expect(outcome1.wager?.wealth).toBeGreaterThanOrEqual(20)
-		expect(outcome1.executed.length).toBeLessThan(manifest.schedule.length)
-		expect(outcome1.pending.length).toBeGreaterThan(0)
-		expect(driver1.opened.calls.length).toBe(outcome1.executed.length)
-		expect(updates.calls.at(-1)?.[0]).toEqual(outcome1.wager)
+		const result1 = requireValue(series1.result)
+		expect(result1.status).toBe('early-stopped')
+		expect(result1.wager?.stopped).toBe(true)
+		expect(result1.wager?.wealth).toBeGreaterThanOrEqual(20)
+		expect(result1.executed.length).toBeLessThan(manifest.schedule.length)
+		expect(result1.pending.length).toBeGreaterThan(0)
+		expect(driver1.opened.calls.length).toBe(result1.executed.length)
+		expect(updates.calls.at(-1)?.[0]).toEqual(result1.wager)
 
 		const neutralDriver = createStudyDriverFixture()
 		const partialSeries = new StudySeries({
@@ -814,10 +924,45 @@ describe('StudySeries', () => {
 			},
 		})
 		await partialSeries.execute()
-		const partialOutcome = requireValue(partialSeries.outcome)
-		expect(partialOutcome.status).toBe('budget-exhausted')
-		expect(partialOutcome.wager?.observations).toBe(2)
-		expect(partialOutcome.wager?.stopped).toBe(false)
+		const partialResult = requireValue(partialSeries.result)
+		expect(partialResult.status).toBe('budget-exhausted')
+		expect(partialResult.wager?.observations).toBe(2)
+		expect(partialResult.wager?.stopped).toBe(false)
+
+		await expect(
+			new StudySeries({
+				manifest,
+				driver: createStudyDriverFixture().driver,
+				store: createStudyStoreFixture().store,
+				signal: new AbortController().signal,
+				resume: partialResult.attempts.slice(0, 1),
+				wager: {
+					observe: () => true,
+					options: { rate: 0.25, alpha: 0.05 },
+					initial: requireValue(partialResult.wager),
+				},
+			}).execute(),
+		).rejects.toMatchObject({ code: 'CONFIG' })
+
+		await expect(
+			new StudySeries({
+				manifest,
+				driver: createStudyDriverFixture().driver,
+				store: createStudyStoreFixture().store,
+				signal: new AbortController().signal,
+				wager: {
+					observe: () => true,
+					options: { rate: 0.25, alpha: 0.05 },
+					initial: {
+						observations: 3,
+						events: 3,
+						wealth: 25,
+						evidence: Math.log(25),
+						stopped: false,
+					},
+				},
+			}).execute(),
+		).rejects.toMatchObject({ code: 'CONFIG' })
 
 		const resumedDriver = createStudyDriverFixture()
 		const resumedSeries = new StudySeries({
@@ -825,17 +970,38 @@ describe('StudySeries', () => {
 			driver: resumedDriver.driver,
 			store: createStudyStoreFixture().store,
 			signal: new AbortController().signal,
-			resume: partialOutcome.attempts,
+			resume: partialResult.attempts,
 			wager: {
 				observe: () => true,
 				options: { rate: 0.25, alpha: 0.05 },
-				initial: requireValue(partialOutcome.wager),
+				initial: requireValue(partialResult.wager),
 			},
 		})
 		await resumedSeries.execute()
-		const resumedOutcome = requireValue(resumedSeries.outcome)
-		expect(resumedOutcome.status).toBe('early-stopped')
-		expect(resumedOutcome.wager?.stopped).toBe(true)
+		const resumedResult = requireValue(resumedSeries.result)
+		expect(resumedResult.status).toBe('early-stopped')
+		expect(resumedResult.wager?.stopped).toBe(true)
+
+		const faultStore = createStudyStoreFixture()
+		const faultSeries = new StudySeries({
+			manifest,
+			driver: createStudyDriverFixture().driver,
+			store: faultStore.store,
+			signal: new AbortController().signal,
+			wager: {
+				observe: (_attempt, index) => {
+					if (index === 0) throw new Error('observe crashed')
+					if (index === 1) return 2
+					return true
+				},
+				options: { rate: 0.25, alpha: 0.05 },
+			},
+		})
+		const faultAttempts = await faultSeries.execute()
+		const faultResult = requireValue(faultSeries.result)
+		expect(faultAttempts.length).toBeGreaterThanOrEqual(2)
+		expect(faultAttempts.every((entry) => entry.failure === undefined)).toBe(true)
+		expect(faultResult.attempts).toEqual(faultAttempts)
 
 		const alreadyStoppedDriver = createStudyDriverFixture()
 		const stoppedSeries = new StudySeries({
@@ -856,7 +1022,7 @@ describe('StudySeries', () => {
 			},
 		})
 		await stoppedSeries.execute()
-		const stoppedBeforeStart = requireValue(stoppedSeries.outcome)
+		const stoppedBeforeStart = requireValue(stoppedSeries.result)
 		expect(stoppedBeforeStart.status).toBe('early-stopped')
 		expect(stoppedBeforeStart.executed).toEqual([])
 		expect(stoppedBeforeStart.pending.length).toBe(manifest.schedule.length)

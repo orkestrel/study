@@ -509,12 +509,12 @@ export function readArtifact(path: string, maximum = ARTIFACT_FILE_BYTES): Artif
  * @returns Explicit roots followed by discovered transitive `@orkestrel/*` package roots inside those roots.
  * @example
  * ```ts
- * import { resolveArtifactRuntimeRoots } from '@orkestrel/study/server'
+ * import { collectArtifactRuntimeRoots } from '@orkestrel/study/server'
  *
- * resolveArtifactRuntimeRoots([]) // []
+ * collectArtifactRuntimeRoots([]) // []
  * ```
  */
-export function resolveArtifactRuntimeRoots(roots: readonly string[]): readonly string[] {
+export function collectArtifactRuntimeRoots(roots: readonly string[]): readonly string[] {
 	const admitted = [...roots]
 	const pending = [...roots]
 	const seen = new Set<string>()

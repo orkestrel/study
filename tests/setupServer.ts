@@ -148,6 +148,7 @@ import {
 	readdirSync,
 	readFileSync,
 	realpathSync,
+	statSync,
 	writeFileSync,
 } from 'node:fs'
 import { appendFile, mkdir, open as openFile, rm, writeFile } from 'node:fs/promises'
@@ -3323,10 +3324,12 @@ export async function writeStudyHistoryFixture(
 			),
 		)
 	const manifest = buildCompactCustodyManifest()
-	await new StudyResultStore({
+	const interrupted = new StudyResultStore({
 		directory: join(directory, STUDY_HISTORY_EXTRAS.unsealed),
 		manifest: { ...manifest, id: 'interrupted' },
-	}).create()
+	})
+	await interrupted.create()
+	await interrupted.close()
 	await mkdir(join(directory, STUDY_HISTORY_EXTRAS.refused))
 	await writeFile(join(directory, STUDY_HISTORY_EXTRAS.refused, 'sheet.json'), '{}\n')
 	await writeFile(join(directory, STUDY_HISTORY_EXTRAS.file), '{}\n')
@@ -7750,31 +7753,43 @@ export async function observeKeyedReplayCases(
 	return results
 }
 
-/** Reads whether the installed consumer package declares `@orkestrel/agent` at runtime or imports it from built JS/CJS entry bundles.
+/** Reads whether the installed consumer package declares `@orkestrel/agent` at runtime or imports it from built JS/CJS/MJS files under `dist/`.
  * @param stage - The installed consumer distribution stage.
  * @returns Whether `@orkestrel/agent` appears in runtime `dependencies` and any offending bundle paths.
  */
 export function readStudyDistributionAgentIsolation(stage: DistributionStage): {
-	readonly dependencyDeclared: boolean
-	readonly runtimeImports: readonly string[]
+	readonly declared: boolean
+	readonly imports: readonly string[]
 } {
 	const manifest = parseJSON(readFileSync(join(stage.installed, 'package.json'), 'utf8'))
-	const dependencyDeclared =
+	const declared =
 		isRecord(manifest) &&
 		isRecord(manifest.dependencies) &&
 		Object.hasOwn(manifest.dependencies, '@orkestrel/agent')
-	const entries = [
-		'dist/src/core/index.js',
-		'dist/src/core/index.cjs',
-		'dist/src/server/index.js',
-		'dist/src/server/index.cjs',
-		'dist/bin/main.js',
-	]
-	const runtimeImports = entries.filter((path) => {
-		const full = join(stage.installed, path)
-		if (!existsSync(full)) return false
-		const source = readFileSync(full, 'utf8')
-		return /(?:from|require|import)\s*\(?\s*['"]@orkestrel\/agent(?:\/|['"])/.test(source)
-	})
-	return { dependencyDeclared, runtimeImports }
+	const dist = join(stage.installed, 'dist')
+	if (!existsSync(dist) || !statSync(dist).isDirectory())
+		throw new Error(`Missing built dist directory at ${dist}`)
+	const pending = [dist]
+	const bundles: string[] = []
+	while (pending.length > 0) {
+		const directory = pending.pop()
+		if (directory === undefined) continue
+		for (const entry of readdirSync(directory, { withFileTypes: true })) {
+			if (entry.isSymbolicLink()) continue
+			const full = join(directory, entry.name)
+			if (entry.isDirectory()) pending.push(full)
+			else if (entry.isFile() && /\.(?:js|cjs|mjs)$/.test(entry.name)) bundles.push(full)
+		}
+	}
+	if (bundles.length === 0)
+		throw new Error(`Built dist directory at ${dist} contains zero built JavaScript modules`)
+	const imports = bundles
+		.filter((full) =>
+			/(?:from|require|import)\s*\(?\s*['"]@orkestrel\/agent(?:\/|['"])/.test(
+				readFileSync(full, 'utf8'),
+			),
+		)
+		.map((full) => relative(stage.installed, full).split(sep).join('/'))
+		.sort()
+	return { declared, imports }
 }

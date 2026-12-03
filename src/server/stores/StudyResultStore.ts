@@ -9,8 +9,9 @@ import type {
 	StudyTrialCustody,
 } from './types.js'
 import { StudyError } from '@src/core'
-import { canonicalStringify } from '@orkestrel/contract'
-import { mkdir, open, readdir, rm } from 'node:fs/promises'
+import { canonicalStringify, isNumber, isRecord } from '@orkestrel/contract'
+import { constants } from 'node:fs'
+import { lstat, mkdir, open, readdir, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { decodeStudyJSON, encodeStudyJSON, hashStudyBytes, matchesSystemError } from '../helpers.js'
 import { STUDY_ATTEMPT_PART, STUDY_CUSTODY_BYTES } from './constants.js'
@@ -44,13 +45,17 @@ import {
  * ```
  */
 export class StudyResultStore implements StudyResultStoreInterface {
+	static readonly #active = new Map<string, symbol>()
 	readonly #directory: string
+	readonly #lockPath: string
+	readonly #lock = Symbol('study-result-lock')
 	readonly #manifest: StudyManifest
 	readonly #trials = new Map<string, StudyTrialCustody>()
 	readonly #resumed = new Set<string>()
 	readonly #admissions = new Set<string>()
 	readonly #exchanges = new Map<string, StudyExchangeDestination>()
 	#phase: StudyCustodyPhase = 'new'
+	#locked = false
 	#bytes = 0
 
 	/**
@@ -66,6 +71,7 @@ export class StudyResultStore implements StudyResultStoreInterface {
 			throw new StudyError('CONFIG', 'Invalid manifest snapshot')
 		this.#manifest = snapshot
 		this.#directory = resolve(options.directory)
+		this.#lockPath = `${this.#directory}.lock`
 	}
 
 	/**
@@ -82,12 +88,14 @@ export class StudyResultStore implements StudyResultStoreInterface {
 				throw new StudyError('CAPACITY', 'Manifest exceeds the metadata allowance')
 			this.#reserve(bytes.byteLength)
 			await checkStudyDirectory(dirname(this.#directory))
+			await this.#acquireWriterLock()
 			await mkdir(this.#directory)
 			await mkdir(join(this.#directory, 'execution'))
 			await mkdir(join(this.#directory, 'execution', 'trials'))
 			await writeStudyBytes(join(this.#directory, 'execution', 'manifest.json'), bytes)
 			this.#phase = 'ready'
 		} catch (error) {
+			await this.#releaseWriterLock()
 			this.#phase = 'failed'
 			throw error
 		}
@@ -96,7 +104,7 @@ export class StudyResultStore implements StudyResultStoreInterface {
 	/**
 	 * Verifies an existing unsealed execution directory, cleans incomplete trial artifacts, and retains valid completed trials for resumption.
 	 * @returns Completed terminal attempts already persisted on disk in schedule order
-	 * @throws StudyError - Thrown when custody is missing, sealed, mismatched, or tampered
+	 * @throws StudyError - Thrown when custody is missing, sealed, mismatched, locked, or tampered
 	 */
 	async resume(): Promise<readonly StudyAttempt[]> {
 		if (this.#phase !== 'new') throw new StudyError('CUSTODY', 'Result creation has already begun')
@@ -107,6 +115,7 @@ export class StudyResultStore implements StudyResultStoreInterface {
 					throw new StudyError('CUSTODY', 'Execution result directory does not exist')
 				throw error
 			})
+			await this.#acquireWriterLock()
 			const rootEntries = await readdir(this.#directory, { withFileTypes: true })
 			for (const entry of rootEntries) {
 				if (entry.isSymbolicLink())
@@ -122,8 +131,8 @@ export class StudyResultStore implements StudyResultStoreInterface {
 				throw new StudyError('CUSTODY', 'Result is missing execution')
 			const execution = join(this.#directory, 'execution')
 			await checkStudyDirectory(execution)
-			const execEntries = await readdir(execution, { withFileTypes: true })
-			for (const entry of execEntries) {
+			const executionEntries = await readdir(execution, { withFileTypes: true })
+			for (const entry of executionEntries) {
 				if (entry.isSymbolicLink())
 					throw new StudyError('CUSTODY', 'Execution contains a symbolic link')
 				if (
@@ -133,7 +142,7 @@ export class StudyResultStore implements StudyResultStoreInterface {
 				)
 					throw new StudyError('CUSTODY', 'Execution contains an unknown path')
 			}
-			if (!execEntries.some((entry) => entry.name === 'manifest.json'))
+			if (!executionEntries.some((entry) => entry.name === 'manifest.json'))
 				throw new StudyError('CUSTODY', 'Execution is missing its manifest')
 			const manifestBytes = await readStudyBytes(
 				join(execution, 'manifest.json'),
@@ -146,12 +155,12 @@ export class StudyResultStore implements StudyResultStoreInterface {
 			)
 				throw new StudyError('CUSTODY', 'Execution manifest differs from resuming declaration')
 			this.#reserve(manifestBytes.byteLength)
-			const trialsDir = join(execution, 'trials')
+			const trialsDirectory = join(execution, 'trials')
 			const scheduleById = new Map(this.#manifest.schedule.map((trial) => [trial.id, trial]))
-			if (!execEntries.some((entry) => entry.name === 'trials')) await mkdir(trialsDir)
+			if (!executionEntries.some((entry) => entry.name === 'trials')) await mkdir(trialsDirectory)
 			else {
-				await checkStudyDirectory(trialsDir)
-				for (const entry of await readdir(trialsDir, { withFileTypes: true })) {
+				await checkStudyDirectory(trialsDirectory)
+				for (const entry of await readdir(trialsDirectory, { withFileTypes: true })) {
 					if (entry.isSymbolicLink())
 						throw new StudyError('CUSTODY', 'Execution contains a symbolic link')
 					if (!entry.isDirectory() || !scheduleById.has(entry.name))
@@ -160,7 +169,7 @@ export class StudyResultStore implements StudyResultStoreInterface {
 			}
 			const completed: StudyAttempt[] = []
 			for (const trial of this.#manifest.schedule) {
-				const folder = join(trialsDir, trial.id)
+				const folder = join(trialsDirectory, trial.id)
 				const entries = await readdir(folder, { withFileTypes: true }).catch((error: unknown) => {
 					if (matchesSystemError(error, 'ENOENT')) return undefined
 					throw error
@@ -253,9 +262,17 @@ export class StudyResultStore implements StudyResultStoreInterface {
 			this.#phase = 'ready'
 			return Object.freeze(completed)
 		} catch (error) {
+			await this.#releaseWriterLock()
 			this.#phase = 'failed'
 			throw error
 		}
+	}
+
+	/** Releases the single-writer directory lock when execution pauses or exits without sealing.
+	 * @returns Nothing after the directory lock is released.
+	 */
+	async close(): Promise<void> {
+		await this.#releaseWriterLock()
 	}
 
 	/** Reserves a trial's entire exchange allowance before any worker starts.
@@ -437,11 +454,72 @@ export class StudyResultStore implements StudyResultStoreInterface {
 			if (verified.status !== 'sealed' || verified.seal.id !== seal.id)
 				throw new StudyError('CUSTODY', 'Execution changed while sealing')
 			this.#phase = 'sealed'
+			await this.#releaseWriterLock()
 			return seal
 		} catch (error) {
 			this.#phase = 'failed'
 			throw error
 		}
+	}
+
+	static #isLiveProcess(pid: number): boolean {
+		try {
+			process.kill(pid, 0)
+			return true
+		} catch (error: unknown) {
+			return !matchesSystemError(error, 'ESRCH')
+		}
+	}
+
+	async #openWriterLock(): Promise<void> {
+		const flags =
+			constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0)
+		const handle = await open(this.#lockPath, flags)
+		try {
+			await handle.writeFile(encodeStudyJSON({ pid: process.pid }))
+			await handle.sync()
+		} finally {
+			await handle.close()
+		}
+		StudyResultStore.#active.set(this.#directory, this.#lock)
+		this.#locked = true
+	}
+
+	async #acquireWriterLock(): Promise<void> {
+		if (StudyResultStore.#active.has(this.#directory))
+			throw new StudyError('CUSTODY', 'Execution directory is locked by an active writer')
+		await this.#openWriterLock().catch(async (error: unknown) => {
+			if (!matchesSystemError(error, 'EEXIST')) throw error
+			const existing = await lstat(this.#lockPath).catch(() => undefined)
+			if (existing === undefined || existing.isSymbolicLink() || !existing.isFile())
+				throw new StudyError('CUSTODY', 'Execution directory holds an invalid writer lock')
+			const record: unknown = await readStudyBytes(this.#lockPath, 4096)
+				.then((bytes) => decodeStudyJSON(bytes))
+				.catch(() => undefined)
+			if (
+				!isRecord(record) ||
+				!isNumber(record.pid) ||
+				!Number.isSafeInteger(record.pid) ||
+				record.pid <= 0 ||
+				record.pid === process.pid ||
+				StudyResultStore.#isLiveProcess(record.pid)
+			)
+				throw new StudyError('CUSTODY', 'Execution directory is locked by an active writer')
+			await rm(this.#lockPath, { force: true })
+			await this.#openWriterLock().catch((retryError: unknown) => {
+				if (matchesSystemError(retryError, 'EEXIST'))
+					throw new StudyError('CUSTODY', 'Execution directory is locked by an active writer')
+				throw retryError
+			})
+		})
+	}
+
+	async #releaseWriterLock(): Promise<void> {
+		if (!this.#locked) return
+		this.#locked = false
+		if (StudyResultStore.#active.get(this.#directory) === this.#lock)
+			StudyResultStore.#active.delete(this.#directory)
+		await rm(this.#lockPath, { force: true })
 	}
 
 	#reserve(bytes: number): void {

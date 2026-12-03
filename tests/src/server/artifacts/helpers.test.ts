@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ArtifactError, isArtifactError } from '../../../../src/server/artifacts/errors.js'
 import {
+	collectArtifactRuntimeRoots,
 	iterateArtifactEntries,
 	matchesArtifactOverlap,
 	readArtifact,
@@ -384,6 +385,78 @@ describe('artifact helpers', () => {
 			expect(inventory.files.find((file) => file.path === nested)?.digest).toBe(
 				readArtifact(nested).digest,
 			)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('collects transitive non-symlink @orkestrel runtime roots contained in explicit roots while ignoring external, non-@orkestrel, and spoofed ones', () => {
+		const scratch = createScratch()
+		try {
+			const trusted = scratch.ensure('trusted')
+			scratch.write(
+				'trusted/package.json',
+				JSON.stringify({
+					name: 'trusted-consumer',
+					version: '1.0.0',
+					type: 'module',
+					dependencies: {
+						'@orkestrel/nested': '^1.0.0',
+						'@orkestrel/deep': '^1.0.0',
+						'@orkestrel/spoofed': '^1.0.0',
+						'@orkestrel/linked': '^1.0.0',
+						'@other/ignored': '^1.0.0',
+						'external-pkg': '^1.0.0',
+					},
+				}),
+			)
+			const nested = scratch.ensure('trusted/node_modules/@orkestrel/nested')
+			scratch.write(
+				'trusted/node_modules/@orkestrel/nested/package.json',
+				JSON.stringify({
+					name: '@orkestrel/nested',
+					version: '1.0.0',
+					type: 'module',
+					dependencies: { '@orkestrel/leaf': '^1.0.0' },
+				}),
+			)
+			const leaf = scratch.ensure('trusted/node_modules/@orkestrel/leaf')
+			scratch.write(
+				'trusted/node_modules/@orkestrel/leaf/package.json',
+				JSON.stringify({ name: '@orkestrel/leaf', version: '1.0.0', type: 'module' }),
+			)
+			const external = scratch.ensure('outside/@orkestrel/deep')
+			scratch.write(
+				'outside/@orkestrel/deep/package.json',
+				JSON.stringify({ name: '@orkestrel/deep', version: '1.0.0', type: 'module' }),
+			)
+			scratch.link('trusted/node_modules/@orkestrel/deep', external)
+			const spoofed = scratch.ensure('trusted/node_modules/@orkestrel/spoofed')
+			scratch.write(
+				'trusted/node_modules/@orkestrel/spoofed/package.json',
+				JSON.stringify({ name: '@orkestrel/wrong-name', version: '1.0.0', type: 'module' }),
+			)
+			const linkedTarget = scratch.ensure('outside-link/@orkestrel/linked')
+			scratch.write(
+				'outside-link/@orkestrel/linked/package.json',
+				JSON.stringify({ name: '@orkestrel/linked', version: '1.0.0', type: 'module' }),
+			)
+			scratch.link('trusted/node_modules/@orkestrel/linked', linkedTarget)
+			scratch.write(
+				'trusted/node_modules/@other/ignored/package.json',
+				JSON.stringify({ name: '@other/ignored', version: '1.0.0', type: 'module' }),
+			)
+			scratch.write(
+				'trusted/node_modules/external-pkg/package.json',
+				JSON.stringify({ name: 'external-pkg', version: '1.0.0', type: 'module' }),
+			)
+			const missing = join(scratch.path, 'missing')
+			const collected = collectArtifactRuntimeRoots([trusted, missing])
+			expect(collected).toEqual([trusted, missing, nested, leaf])
+			expect(collected).not.toContain(spoofed)
+			expect(collected).not.toContain(external)
+			expect(collected).not.toContain(linkedTarget)
+			expect(collectArtifactRuntimeRoots([])).toEqual([])
 		} finally {
 			scratch.destroy()
 		}

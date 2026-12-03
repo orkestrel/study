@@ -595,6 +595,10 @@ describe('Study wager and series budget validators', () => {
 			{ ...STUDY_WAGER_START, wealth: -1 },
 			{ ...STUDY_WAGER_START, wealth: Number.POSITIVE_INFINITY },
 			{ ...STUDY_WAGER_START, evidence: Number.NaN },
+			{ ...STUDY_WAGER_START, stopped: true },
+			{ observations: 0, events: 0, wealth: 2, evidence: Math.log(2), stopped: false },
+			{ observations: 2, events: 1, wealth: 2, evidence: 0, stopped: false },
+			{ observations: 2, events: 1, wealth: 2, evidence: Math.log(2) + 1e-3, stopped: false },
 			{ ...STUDY_WAGER_START, stopped: 'true' },
 		]
 		for (const candidate of invalid) expect(isStudyWager(candidate)).toBe(false)

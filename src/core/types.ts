@@ -570,7 +570,7 @@ export type StudySeriesStatus =
 	| 'operational-failure'
 
 /** Summarizes completed, resumed, pending, and early-stop state after one `StudySeries` execution. */
-export interface StudySeriesOutcome {
+export interface StudySeriesResult {
 	readonly status: StudySeriesStatus
 	readonly attempts: readonly StudyAttempt[]
 	readonly executed: readonly StudyTrial[]

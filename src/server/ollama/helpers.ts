@@ -643,11 +643,8 @@ export function readStudyOllamaTerminal(
 		const prompt = value.usage?.input_tokens
 		const completion = value.usage?.output_tokens
 		return {
-			prompt: isNumber(prompt) && Number.isFinite(prompt) && prompt >= 0 ? prompt : undefined,
-			completion:
-				isNumber(completion) && Number.isFinite(completion) && completion >= 0
-					? completion
-					: undefined,
+			prompt: prompt ?? undefined,
+			completion: completion ?? undefined,
 			reason: undefined,
 		}
 	}

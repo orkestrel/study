@@ -122,6 +122,14 @@
 		"vite": "^8.4.1",
 		"vitest": "^5.1.2"
 	},
+	"peerDependencies": {
+		"@orkestrel/agent": "^0.0.52"
+	},
+	"peerDependenciesMeta": {
+		"@orkestrel/agent": {
+			"optional": true
+		}
+	},
 	"devEngines": {
 		"packageManager": {
 			"name": "npm",

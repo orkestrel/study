@@ -1947,10 +1947,6 @@ describe('study artifact, channel, progress, label, keyed replay, and mutation h
 				'consumer/node_modules/@orkestrel/study/package.json',
 				JSON.stringify({ name: '@orkestrel/study', dependencies: {} }),
 			)
-			scratch.write(
-				'consumer/node_modules/@orkestrel/study/dist/src/server/index.js',
-				'export const ok = true\n',
-			)
 			const stage: DistributionStage = {
 				consumer: join(scratch.path, 'consumer'),
 				installed,
@@ -1961,9 +1957,16 @@ describe('study artifact, channel, progress, label, keyed replay, and mutation h
 				excluded: [],
 				targets: [],
 			}
+			expect(() => readStudyDistributionAgentIsolation(stage)).toThrow('dist directory')
+			scratch.ensure('consumer/node_modules/@orkestrel/study/dist')
+			expect(() => readStudyDistributionAgentIsolation(stage)).toThrow('built JavaScript')
+			scratch.write(
+				'consumer/node_modules/@orkestrel/study/dist/src/server/index.js',
+				'export const ok = true\n',
+			)
 			expect(readStudyDistributionAgentIsolation(stage)).toEqual({
-				dependencyDeclared: false,
-				runtimeImports: [],
+				declared: false,
+				imports: [],
 			})
 			scratch.write(
 				'consumer/node_modules/@orkestrel/study/package.json',
@@ -1976,9 +1979,13 @@ describe('study artifact, channel, progress, label, keyed replay, and mutation h
 				'consumer/node_modules/@orkestrel/study/dist/src/server/index.cjs',
 				'const a = require("@orkestrel/agent")\n',
 			)
+			scratch.write(
+				'consumer/node_modules/@orkestrel/study/dist/src/nested/bridge.mjs',
+				'export * from "@orkestrel/agent/subpath"\n',
+			)
 			expect(readStudyDistributionAgentIsolation(stage)).toEqual({
-				dependencyDeclared: true,
-				runtimeImports: ['dist/src/server/index.cjs'],
+				declared: true,
+				imports: ['dist/src/nested/bridge.mjs', 'dist/src/server/index.cjs'],
 			})
 		} finally {
 			scratch.destroy()

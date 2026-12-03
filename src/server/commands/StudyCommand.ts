@@ -541,191 +541,222 @@ export class StudyCommand {
 				priorManifest === undefined
 					? undefined
 					: new StudyResultStore({ directory, manifest: priorManifest })
-			const resumed = priorStore === undefined ? undefined : await priorStore.resume()
-			const resumedIds = new Set((resumed ?? []).map((entry) => entry.trial.id))
-			const pendingSchedule = segment.schedule.filter((trial) => !resumedIds.has(trial.id))
-			const daemon =
-				pendingSchedule.length === 0 ||
-				preparation.profile.provider?.daemon === undefined ||
-				replay?.offline === true ||
-				keyed?.offline === true
-					? undefined
-					: new StudyDaemonSession({
-							profile: preparation.profile,
-							scenarios: segment.scenarios,
-							workspace: scratch,
-							signal,
-						})
 			try {
-				const startup = await daemon?.start()
-				const base = preparation.closure?.root ?? this.#root
-				const { agent, subject, provider } = preparation.profile
-				const roles: StudyEntry = {
-					agent: relative(base, agent).split(sep).join('/'),
-					subject: relative(base, subject).split(sep).join('/'),
-					provider:
-						provider === undefined
-							? undefined
-							: relative(base, provider.entry).split(sep).join('/'),
-				}
-				const manifest: StudyManifest = priorManifest ?? {
-					id,
-					created: new Date().toISOString(),
-					definition: preparation.definition,
-					scenarios: segment.scenarios,
-					identity: preparation.identity,
-					...(ancestor === undefined ? {} : { ancestor }),
-					...(keyed === undefined ? {} : { keyed: keyed.source }),
-					...(segment.selection === undefined ? {} : { selection: segment.selection }),
-					schedule: segment.schedule,
-					bounds: preparation.profile.bounds,
-					...(preparation.profile.record === undefined
-						? {}
-						: { record: preparation.profile.record }),
-					qualification,
-					host: {
-						node: process.version,
-						platform: process.platform,
-						architecture: process.arch,
-						profile: preparation.source,
-						// Keys relative to the executing root, so a grade resolves them against its own install.
-						roots: JSON.stringify(
-							preparation.profile.roots.map((path) => relative(base, path).split(sep).join('/')),
-						),
-						entry: JSON.stringify(roles),
-						...(startup === undefined ? {} : { daemon: JSON.stringify(startup) }),
-					},
-				}
-				const store = priorStore ?? new StudyResultStore({ directory, manifest })
-				if (priorStore === undefined) await store.create()
-				const destinations =
-					preparation.profile.record === undefined
+				const resumed = priorStore === undefined ? undefined : await priorStore.resume()
+				const resumedIds = new Set((resumed ?? []).map((entry) => entry.trial.id))
+				const pendingSchedule = segment.schedule.filter((trial) => !resumedIds.has(trial.id))
+				const daemon =
+					pendingSchedule.length === 0 ||
+					preparation.profile.provider?.daemon === undefined ||
+					replay?.offline === true ||
+					keyed?.offline === true
 						? undefined
-						: Object.fromEntries(
-								await Promise.all(
-									pendingSchedule.map(async (trial) => {
-										const scenario = segment.scenarios.find((entry) => entry.id === trial.scenario)
-										if (scenario === undefined)
-											throw new StudyError('CONFIG', 'Recording scenario is absent')
-										const prefix = replay?.prefix[trial.id]
-										if (replay !== undefined && prefix === undefined)
-											throw new StudyError('CONFIG', 'Replay prefix is absent')
-										const declaration = buildStudyExchangeDeclaration(
-											preparation.profile,
-											trial,
-											scenario,
-											daemon !== undefined,
-											ancestor === undefined || replay === undefined || prefix === undefined
-												? undefined
-												: {
-														...ancestor,
-														// A continuation checks its derived prefix here; a replay reuses the histories its selection verified.
-														file: (
-															replayed?.histories.find(
-																(history) => history.declaration.trial === trial.id,
-															) ??
-															(await readStudyReplayHistory(replay, preparation.profile, trial))
-														).file,
-														prefix,
-													},
-											keyed?.source,
-										)
-										return [trial.id, await store.exchanges(trial, declaration)] as const
-									}),
-								),
-							)
-				const driver = new StudyProcessDriver({
-					root: preparation.closure?.root ?? this.#root,
-					entry: preparation.closure?.entry ?? this.#entry,
-					profile: preparation.profile,
-					identity: preparation.identity,
-					driver: preparation.definition.driver,
-					adapter: join(preparation.bundle, 'index.ts'),
-					directory: scratch,
-					observer: (milestone) => presenter.trace(milestone),
-					...(preparation.closure === undefined ? {} : { closure: preparation.closure }),
-					...(destinations === undefined ? {} : { exchanges: destinations }),
-					...(replay === undefined ? {} : { replay }),
-					...(keyed === undefined ? {} : { keyed: keyed.selection }),
-					...(daemon === undefined ? {} : { prepare: daemon.prepare.bind(daemon) }),
-				})
-				const series = new StudySeries({
-					manifest,
-					driver,
-					store,
-					signal,
-					observer: (event) => presenter.series(event),
-					...(segment.seed === undefined ? {} : { seed: segment.seed }),
-					...(request.budget === undefined ? {} : { budget: { duration: request.budget } }),
-					...(resumed === undefined ? {} : { resume: resumed }),
-				})
-				await series.execute()
-				const outcome = series.outcome
-				if (outcome === undefined) throw new StudyError('FAULT', 'Execution outcome is absent')
-				await daemon?.stop()
-				preparation.artifacts.verify()
-				if (outcome.pending.length > 0) {
-					return valueToWire({
-						command: 'execute',
-						status: outcome.status,
-						result: manifest.id,
-						path: directory,
-						completed: outcome.attempts.length,
-						pending: outcome.pending.length,
-						remaining: outcome.pending.map((trial) => trial.id),
-						fingerprint,
-						next: [
-							'execute',
-							preparation.definition.name,
-							'--profile',
-							preparation.profile.name,
-							'--expected',
+						: new StudyDaemonSession({
+								profile: preparation.profile,
+								scenarios: segment.scenarios,
+								workspace: scratch,
+								signal,
+							})
+				try {
+					const startup = await daemon?.start()
+					const base = preparation.closure?.root ?? this.#root
+					const { agent, subject, provider } = preparation.profile
+					const roles: StudyEntry = {
+						agent: relative(base, agent).split(sep).join('/'),
+						subject: relative(base, subject).split(sep).join('/'),
+						provider:
+							provider === undefined
+								? undefined
+								: relative(base, provider.entry).split(sep).join('/'),
+					}
+					const manifest: StudyManifest = priorManifest ?? {
+						id,
+						created: new Date().toISOString(),
+						definition: preparation.definition,
+						scenarios: segment.scenarios,
+						identity: preparation.identity,
+						...(ancestor === undefined ? {} : { ancestor }),
+						...(keyed === undefined ? {} : { keyed: keyed.source }),
+						...(segment.selection === undefined ? {} : { selection: segment.selection }),
+						schedule: segment.schedule,
+						bounds: preparation.profile.bounds,
+						...(preparation.profile.record === undefined
+							? {}
+							: { record: preparation.profile.record }),
+						qualification,
+						host: {
+							node: process.version,
+							platform: process.platform,
+							architecture: process.arch,
+							profile: preparation.source,
+							// Keys relative to the executing root, so a grade resolves them against its own install.
+							roots: JSON.stringify(
+								preparation.profile.roots.map((path) => relative(base, path).split(sep).join('/')),
+							),
+							entry: JSON.stringify(roles),
+							...(startup === undefined ? {} : { daemon: JSON.stringify(startup) }),
+						},
+					}
+					const store = priorStore ?? new StudyResultStore({ directory, manifest })
+					try {
+						if (priorStore === undefined) await store.create()
+						const destinations =
+							preparation.profile.record === undefined
+								? undefined
+								: Object.fromEntries(
+										await Promise.all(
+											pendingSchedule.map(async (trial) => {
+												const scenario = segment.scenarios.find(
+													(entry) => entry.id === trial.scenario,
+												)
+												if (scenario === undefined)
+													throw new StudyError('CONFIG', 'Recording scenario is absent')
+												const prefix = replay?.prefix[trial.id]
+												if (replay !== undefined && prefix === undefined)
+													throw new StudyError('CONFIG', 'Replay prefix is absent')
+												const declaration = buildStudyExchangeDeclaration(
+													preparation.profile,
+													trial,
+													scenario,
+													daemon !== undefined,
+													ancestor === undefined || replay === undefined || prefix === undefined
+														? undefined
+														: {
+																...ancestor,
+																// A continuation checks its derived prefix here; a replay reuses the histories its selection verified.
+																file: (
+																	replayed?.histories.find(
+																		(history) => history.declaration.trial === trial.id,
+																	) ??
+																	(await readStudyReplayHistory(replay, preparation.profile, trial))
+																).file,
+																prefix,
+															},
+													keyed?.source,
+												)
+												return [trial.id, await store.exchanges(trial, declaration)] as const
+											}),
+										),
+									)
+						const driver = new StudyProcessDriver({
+							root: preparation.closure?.root ?? this.#root,
+							entry: preparation.closure?.entry ?? this.#entry,
+							profile: preparation.profile,
+							identity: preparation.identity,
+							driver: preparation.definition.driver,
+							adapter: join(preparation.bundle, 'index.ts'),
+							directory: scratch,
+							observer: (milestone) => presenter.trace(milestone),
+							...(preparation.closure === undefined ? {} : { closure: preparation.closure }),
+							...(destinations === undefined ? {} : { exchanges: destinations }),
+							...(replay === undefined ? {} : { replay }),
+							...(keyed === undefined ? {} : { keyed: keyed.selection }),
+							...(daemon === undefined ? {} : { prepare: daemon.prepare.bind(daemon) }),
+						})
+						const series = new StudySeries({
+							manifest,
+							driver,
+							store,
+							signal,
+							observer: (event) => presenter.series(event),
+							...(segment.seed === undefined ? {} : { seed: segment.seed }),
+							...(request.budget === undefined ? {} : { budget: { duration: request.budget } }),
+							...(resumed === undefined ? {} : { resume: resumed }),
+						})
+						await series.execute()
+						const result = series.result
+						if (result === undefined) throw new StudyError('FAULT', 'Execution result is absent')
+						await daemon?.stop()
+						preparation.artifacts.verify()
+						if (result.pending.length > 0) {
+							return valueToWire({
+								command: 'execute',
+								status: result.status,
+								result: manifest.id,
+								path: directory,
+								completed: result.attempts.length,
+								pending: result.pending.length,
+								remaining: result.pending.map((trial) => trial.id),
+								fingerprint,
+								next: [
+									'execute',
+									preparation.definition.name,
+									'--profile',
+									preparation.profile.name,
+									'--expected',
+									fingerprint,
+									...(preparation.closure === undefined
+										? []
+										: ['--closure', preparation.closure.closure.destination]),
+									...(replayed === undefined
+										? []
+										: [
+												'--replay',
+												replayed.selection.result,
+												'--prefix',
+												JSON.stringify(replayed.selection.prefix),
+												'--offline',
+												String(replayed.selection.offline),
+											]),
+									...(keyed === undefined
+										? []
+										: [
+												'--replay',
+												keyed.selection.result,
+												'--roles',
+												JSON.stringify(keyed.selection.roles),
+												'--offline',
+												String(keyed.selection.offline),
+											]),
+									...(tracePath === undefined ? [] : ['--trace', tracePath]),
+									'--resume',
+									directory,
+									...(request.budget === undefined ? [] : ['--budget', String(request.budget)]),
+									...(request.trial === undefined ? [] : ['--trial', request.trial]),
+									...(request.goals === undefined
+										? []
+										: ['--goals', request.goals.first + '..' + request.goals.last]),
+									...(request.seed === undefined
+										? []
+										: [
+												'--seed',
+												this.#location(request.seed.result) +
+													':' +
+													request.seed.trial +
+													':' +
+													request.seed.goal,
+											]),
+								],
+							})
+						}
+						const seal = await store.seal()
+						return valueToWire({
+							command: 'execute',
+							status: result.attempts.some((entry) => entry.failure !== undefined)
+								? 'operational-failure'
+								: 'completed',
+							result: manifest.id,
+							path: directory,
+							seal: seal.id,
 							fingerprint,
-							...(preparation.closure === undefined
-								? []
-								: ['--closure', preparation.closure.closure.destination]),
-							'--resume',
-							directory,
-							...(request.budget === undefined ? [] : ['--budget', String(request.budget)]),
-							...(request.trial === undefined ? [] : ['--trial', request.trial]),
-							...(request.goals === undefined
-								? []
-								: ['--goals', request.goals.first + '..' + request.goals.last]),
-							...(request.seed === undefined
-								? []
-								: [
-										'--seed',
-										this.#location(request.seed.result) +
-											':' +
-											request.seed.trial +
-											':' +
-											request.seed.goal,
-									]),
-						],
-					})
+							next: [
+								'grade',
+								directory,
+								'--rubric',
+								resolveStudyPath(
+									resolveStudyPath(join(this.#root, 'studies'), preparation.definition.name),
+									preparation.definition.rubric,
+								),
+							],
+						})
+					} finally {
+						if (priorStore === undefined) await store.close()
+					}
+				} finally {
+					await daemon?.stop()
 				}
-				const seal = await store.seal()
-				return valueToWire({
-					command: 'execute',
-					status: outcome.attempts.some((attempt) => attempt.failure !== undefined)
-						? 'operational-failure'
-						: 'completed',
-					result: manifest.id,
-					path: directory,
-					seal: seal.id,
-					fingerprint,
-					next: [
-						'grade',
-						directory,
-						'--rubric',
-						resolveStudyPath(
-							resolveStudyPath(join(this.#root, 'studies'), preparation.definition.name),
-							preparation.definition.rubric,
-						),
-					],
-				})
 			} finally {
-				await daemon?.stop()
+				await priorStore?.close()
 			}
 		} finally {
 			presenter.close()

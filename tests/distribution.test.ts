@@ -38,8 +38,8 @@ describe('packed package', () => {
 
 	it('keeps @orkestrel/agent outside runtime dependencies and built entry bundles [requires the registry]', (context) => {
 		expect(readStudyDistributionAgentIsolation(suite.read(context))).toEqual({
-			dependencyDeclared: false,
-			runtimeImports: [],
+			declared: false,
+			imports: [],
 		})
 	})
 

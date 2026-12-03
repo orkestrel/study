@@ -35,7 +35,7 @@ import {
 	relocateArtifactPath,
 	resolveArtifactBase,
 	resolveArtifactMember,
-	resolveArtifactRuntimeRoots,
+	collectArtifactRuntimeRoots,
 	verifyArtifactClosure,
 } from './helpers.js'
 import { Resolution } from './Resolution.js'
@@ -100,7 +100,7 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 			!this.#options.roots.includes(this.#options.instrument)
 		)
 			throw new ArtifactError('Artifact instrument must be an admitted package root')
-		const roots = resolveArtifactRuntimeRoots(this.#options.roots)
+		const roots = collectArtifactRuntimeRoots(this.#options.roots)
 		if (roots.length > ARTIFACT_ROOTS)
 			throw new ArtifactError('Artifact selection is empty or exceeds its limit')
 		const sources = this.#capture(roots)
@@ -194,7 +194,7 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 	 */
 	verify(): void {
 		if (this.#inventory === undefined) throw new ArtifactError('Artifact inspection is required')
-		const current = this.#capture(resolveArtifactRuntimeRoots(this.#options.roots))
+		const current = this.#capture(collectArtifactRuntimeRoots(this.#options.roots))
 		const captured = new Map(this.#sources.map((file) => [file.path, file.digest]))
 		if (
 			current.length !== this.#sources.length ||
@@ -257,7 +257,7 @@ export class ArtifactLoader implements ArtifactLoaderInterface {
 			throw new ArtifactError('Artifact package root is duplicated', 'DUPLICATE')
 		if (!isAbsolute(destination) || resolve(destination) !== destination)
 			throw new ArtifactError('Artifact destination must be canonical and absolute', 'TRAVERSAL')
-		const roots = resolveArtifactRuntimeRoots(this.#options.roots)
+		const roots = collectArtifactRuntimeRoots(this.#options.roots)
 		const expanded: ArtifactLoaderOptions = { ...this.#options, roots }
 		const boundaries = [
 			...roots,

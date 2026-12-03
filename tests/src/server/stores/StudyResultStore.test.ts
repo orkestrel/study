@@ -1,5 +1,6 @@
 import type { StudyProduct } from '../../../../src/core/types.js'
 import { createScratch } from '@orkestrel/test/server'
+import { spawnSync } from 'node:child_process'
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -698,6 +699,12 @@ describe('StudyResultStore', () => {
 				'{"partial":',
 			)
 
+			await expect(new StudyResultStore({ directory, manifest }).resume()).rejects.toMatchObject({
+				code: 'CUSTODY',
+			})
+			expect(readdirSync(join(directory, 'execution', 'trials'))).toEqual([trial0.id, trial1.id])
+			await store1.close()
+
 			const store2 = new StudyResultStore({ directory, manifest })
 			const resumed = await store2.resume()
 			expect(resumed.map((attempt) => attempt.trial.id)).toEqual([trial0.id])
@@ -714,10 +721,61 @@ describe('StudyResultStore', () => {
 		}
 	})
 
+	it('refuses resume when a live process lock or symlink lock exists and reclaims stale dead-process locks', async () => {
+		const scratch = createScratch()
+		try {
+			const manifest = buildCompactCustodyManifest()
+			const directory = join(scratch.path, 'locked')
+			const trial0 = requireValue(manifest.schedule[0])
+			const trial1 = requireValue(manifest.schedule[1])
+			const store1 = new StudyResultStore({ directory, manifest })
+			await store1.create()
+			const sink0 = await store1.start(trial0)
+			await sink0.append({ event: 'saved', goal: 'write', value: 'ok' })
+			await store1.finish(buildCustodyAttempt(manifest, trial0))
+			const sink1 = await store1.start(trial1)
+			await sink1.append({ event: 'partial', goal: 'write', value: 'in-progress' })
+			for (const entry of sink1 instanceof StudyEvidenceSink ? [sink1] : []) await entry.close()
+			await store1.close()
+
+			const lockPath = `${directory}.lock`
+			await writeFile(lockPath, encodeStudyJSON({ pid: process.pid }))
+			await expect(new StudyResultStore({ directory, manifest }).resume()).rejects.toMatchObject({
+				code: 'CUSTODY',
+			})
+			expect(readdirSync(join(directory, 'execution', 'trials'))).toEqual([trial0.id, trial1.id])
+			await rm(lockPath)
+
+			const targetDirectory = scratch.ensure('lock-target')
+			scratch.link('locked.lock', targetDirectory)
+			await expect(new StudyResultStore({ directory, manifest }).resume()).rejects.toMatchObject({
+				code: 'CUSTODY',
+			})
+			expect(readdirSync(join(directory, 'execution', 'trials'))).toEqual([trial0.id, trial1.id])
+			await rm(lockPath)
+
+			const exited = spawnSync(process.execPath, ['-e', 'process.exit(0)'], { windowsHide: true })
+			if (!exited.pid) throw new Error('Expected exited child PID')
+			await writeFile(lockPath, encodeStudyJSON({ pid: exited.pid }))
+			const store2 = new StudyResultStore({ directory, manifest })
+			const recovered = await store2.resume()
+			expect(recovered.map((attempt) => attempt.trial.id)).toEqual([trial0.id])
+			expect(readdirSync(join(directory, 'execution', 'trials'))).toEqual([trial0.id])
+			const sinkRetry = await store2.start(trial1)
+			await sinkRetry.append({ event: 'saved', goal: 'write', value: 'done' })
+			await store2.finish(buildCustodyAttempt(manifest, trial1))
+			await store2.seal()
+			expect((await readStudyResult(directory)).status).toBe('sealed')
+		} finally {
+			scratch.destroy()
+		}
+	})
+
 	it('preserves completed recorded trial sidecars across resume and rejects duplicate exchanges reservation', async () => {
 		const scratch = createScratch()
 		try {
 			const fixture = await retainStudyExchangeFixture(join(scratch.path, 'recorded-resume'))
+			await fixture.store.close()
 			const trial0 = requireValue(fixture.manifest.schedule[0])
 			const store2 = new StudyResultStore({
 				directory: fixture.directory,

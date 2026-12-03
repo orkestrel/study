@@ -42,6 +42,16 @@ export interface StudySystemOnePolicy {
 	readonly tokens: number
 }
 
+/** Holds the structural envelope of a System One response prior to answer inspection. */
+export interface StudySystemOneResponse {
+	readonly model?: string
+	readonly answers: Readonly<Record<string, unknown>>
+	readonly usage?: {
+		readonly input_tokens?: number | null
+		readonly output_tokens?: number | null
+	}
+}
+
 /**
  * Holds the Ollama provider options one role's declared policy determines.
  * @remarks

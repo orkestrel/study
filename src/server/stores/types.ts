@@ -37,6 +37,10 @@ export interface StudyResultStoreInterface extends StudyStoreInterface {
 	 * @returns Completed valid attempts already persisted on disk in schedule order.
 	 */
 	resume(): Promise<readonly StudyAttempt[]>
+	/** Releases the single-writer directory lock when the store stops without sealing.
+	 * @returns A promise that settles after the lock is released.
+	 */
+	close(): Promise<void>
 	/** Seals a complete terminal population with its exact execution-byte inventory.
 	 * @returns The synchronized execution seal.
 	 */
