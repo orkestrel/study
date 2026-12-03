@@ -12,7 +12,7 @@ import { StudyError } from '@src/core'
 import { canonicalStringify, isNumber, isRecord, isString } from '@orkestrel/contract'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises'
+import { link, lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { decodeStudyJSON, encodeStudyJSON, hashStudyBytes, matchesSystemError } from '../helpers.js'
 import { STUDY_ATTEMPT_PART, STUDY_CUSTODY_BYTES, STUDY_WRITER_LOCK_BYTES } from './constants.js'
@@ -543,23 +543,28 @@ export class StudyResultStore implements StudyResultStoreInterface {
 					throw new StudyError('CUSTODY', this.#formatLockMessage())
 				throw renameError
 			})
-			try {
-				const reclaimed: unknown = await readStudyBytes(reclaimPath, STUDY_WRITER_LOCK_BYTES)
-					.then((bytes) => decodeStudyJSON(bytes))
-					.catch(() => undefined)
-				if (
-					!isRecord(reclaimed) ||
-					reclaimed.pid !== record.pid ||
-					reclaimed.nonce !== record.nonce
-				) {
-					await rename(reclaimPath, this.#lockPath).catch(() => undefined)
+			const reclaimed: unknown = await readStudyBytes(reclaimPath, STUDY_WRITER_LOCK_BYTES)
+				.then((bytes) => decodeStudyJSON(bytes))
+				.catch(() => undefined)
+			if (
+				!isRecord(reclaimed) ||
+				reclaimed.pid !== record.pid ||
+				reclaimed.nonce !== record.nonce
+			) {
+				const restored = await link(reclaimPath, this.#lockPath).then(
+					() => true,
+					() => false,
+				)
+				if (restored) {
+					await rm(reclaimPath, { force: true }).catch(() => undefined)
 					throw new StudyError('CUSTODY', this.#formatLockMessage())
 				}
-				await rm(reclaimPath, { force: true })
-			} catch (reclaimError) {
-				await rm(reclaimPath, { force: true }).catch(() => undefined)
-				throw reclaimError
+				throw new StudyError(
+					'CUSTODY',
+					`${this.#formatLockMessage()} (displaced lock retained at ${reclaimPath})`,
+				)
 			}
+			await rm(reclaimPath, { force: true })
 			await this.#openWriterLock(lock).catch((retryError: unknown) => {
 				if (matchesSystemError(retryError, 'EEXIST'))
 					throw new StudyError('CUSTODY', this.#formatLockMessage())

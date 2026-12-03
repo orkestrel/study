@@ -781,6 +781,7 @@ describe('StudyResultStore', () => {
 			const recovered = await store2.resume()
 			expect(recovered.map((attempt) => attempt.trial.id)).toEqual([trial0.id])
 			expect(readdirSync(join(directory, 'execution', 'trials'))).toEqual([trial0.id])
+			expect(readdirSync(scratch.path).filter((entry) => entry.includes('.reclaim-'))).toEqual([])
 			await writeFile(
 				lockPath,
 				encodeStudyJSON({ pid: process.pid, nonce: 'foreign-writer-nonce' }),
