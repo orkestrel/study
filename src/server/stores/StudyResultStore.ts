@@ -12,7 +12,7 @@ import { StudyError } from '@src/core'
 import { canonicalStringify, isNumber, isRecord, isString } from '@orkestrel/contract'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { link, lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { decodeStudyJSON, encodeStudyJSON, hashStudyBytes, matchesSystemError } from '../helpers.js'
 import { STUDY_ATTEMPT_PART, STUDY_CUSTODY_BYTES, STUDY_WRITER_LOCK_BYTES } from './constants.js'
@@ -22,6 +22,7 @@ import {
 	readStudyBytes,
 	readStudyResult,
 	readStudyTrialExchanges,
+	restoreStudyWriterLock,
 	scanStudyExecution,
 	validateStudyEvidenceBytes,
 	publishStudyBytes,
@@ -551,17 +552,12 @@ export class StudyResultStore implements StudyResultStoreInterface {
 				reclaimed.pid !== record.pid ||
 				reclaimed.nonce !== record.nonce
 			) {
-				const restored = await link(reclaimPath, this.#lockPath).then(
-					() => true,
-					() => false,
-				)
-				if (restored) {
-					await rm(reclaimPath, { force: true }).catch(() => undefined)
-					throw new StudyError('CUSTODY', this.#formatLockMessage())
-				}
+				const restored = await restoreStudyWriterLock(reclaimPath, this.#lockPath)
 				throw new StudyError(
 					'CUSTODY',
-					`${this.#formatLockMessage()} (displaced lock retained at ${reclaimPath})`,
+					restored
+						? this.#formatLockMessage()
+						: `${this.#formatLockMessage()} (displaced lock retained at ${reclaimPath})`,
 				)
 			}
 			await rm(reclaimPath, { force: true })

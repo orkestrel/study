@@ -38,7 +38,7 @@ import {
 } from '@src/core'
 import { attempt, canonicalStringify, isNumber, isRecord, parseJSON } from '@orkestrel/contract'
 import { constants } from 'node:fs'
-import { lstat, open, readdir, rename } from 'node:fs/promises'
+import { link as linkFile, lstat, open, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join, parse, relative, resolve, sep } from 'node:path'
 import { decodeStudyJSON, encodeStudyJSON, hashStudyBytes, matchesSystemError } from '../helpers.js'
 import { collectStudyOllamaModels } from '../ollama/helpers.js'
@@ -411,6 +411,29 @@ export async function publishStudyBytes(
 	)
 	if (occupied) throw new StudyError('CUSTODY', 'Custody record already exists')
 	await rename(part, path)
+}
+
+/**
+ * Restores a displaced writer lock path without overwriting a live concurrent lock.
+ * @param reclaimPath - The staged reclaim path holding the displaced lock candidate
+ * @param lockPath - The authoritative directory writer lock path
+ * @returns True if linking back into a vacant lock path succeeded and removed `reclaimPath`; false otherwise
+ * @example
+ * ```ts
+ * await restoreStudyWriterLock(`${lockPath}.reclaim-id`, lockPath)
+ * ```
+ */
+export async function restoreStudyWriterLock(
+	reclaimPath: string,
+	lockPath: string,
+): Promise<boolean> {
+	const restored = await linkFile(reclaimPath, lockPath).then(
+		() => true,
+		() => false,
+	)
+	if (!restored) return false
+	await rm(reclaimPath, { force: true }).catch(() => undefined)
+	return true
 }
 
 /**

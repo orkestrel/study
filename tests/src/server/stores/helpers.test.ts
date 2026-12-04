@@ -4,7 +4,7 @@ import { parseJSON } from '@orkestrel/contract'
 import { createRecorder, requireValue } from '@orkestrel/test'
 import { createScratch } from '@orkestrel/test/server'
 import { randomUUID } from 'node:crypto'
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
@@ -63,6 +63,7 @@ import {
 	buildStudyExchangeProgress,
 	validateStudyExchangeRows,
 	publishStudyBytes,
+	restoreStudyWriterLock,
 	projectStudyExchangeIdentity,
 	readStudyTrialExchanges,
 	readStudyTrialHistory,
@@ -1889,4 +1890,26 @@ describe('readStudyTrialHistory', () => {
 			scratch.destroy()
 		}
 	}, 20000)
+
+	it('restores a displaced writer lock when lockPath is vacant and retains both on EEXIST', async () => {
+		const scratch = createScratch()
+		try {
+			const vacantLock = join(scratch.path, 'vacant.lock')
+			const vacantReclaim = `${vacantLock}.reclaim-one`
+			await writeFile(vacantReclaim, encodeStudyJSON({ pid: process.pid, nonce: 'stale-nonce' }))
+			await expect(restoreStudyWriterLock(vacantReclaim, vacantLock)).resolves.toBe(true)
+			expect(await readFile(vacantLock, 'utf8')).toContain('stale-nonce')
+			expect(existsSync(vacantReclaim)).toBe(false)
+
+			const liveLock = join(scratch.path, 'occupied.lock')
+			const occupiedReclaim = `${liveLock}.reclaim-two`
+			await writeFile(liveLock, encodeStudyJSON({ pid: process.pid, nonce: 'live-writer-nonce' }))
+			await writeFile(occupiedReclaim, encodeStudyJSON({ pid: 999999, nonce: 'displaced-nonce' }))
+			await expect(restoreStudyWriterLock(occupiedReclaim, liveLock)).resolves.toBe(false)
+			expect(await readFile(liveLock, 'utf8')).toContain('live-writer-nonce')
+			expect(await readFile(occupiedReclaim, 'utf8')).toContain('displaced-nonce')
+		} finally {
+			scratch.destroy()
+		}
+	})
 })
