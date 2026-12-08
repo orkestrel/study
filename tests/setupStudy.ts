@@ -2182,7 +2182,7 @@ export function createObservedStudyCall(
 	return {
 		get id() {
 			ids()
-			return ''
+			return 'c1'
 		},
 		get name() {
 			names()

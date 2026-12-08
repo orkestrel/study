@@ -837,7 +837,7 @@ describe('study agent and Ollama helper fixtures', () => {
 			() => reads.handler(),
 			{ ok: true },
 		)
-		expect([observed.id, observed.name, observed.arguments]).toEqual(['', 'write', { ok: true }])
+		expect([observed.id, observed.name, observed.arguments]).toEqual(['c1', 'write', { ok: true }])
 		expect([ids.count, names.count, reads.count]).toEqual([1, 1, 1])
 		const derived = new DerivedStudyError()
 		expect(derived.name).toBe('DerivedStudyError')

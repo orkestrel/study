@@ -45,7 +45,7 @@ describe('readStudyAgentToolCall', () => {
 		const parameters = { path: 'note.txt' }
 		const call = createObservedStudyCall(ids.handler, names.handler, reads.handler, parameters)
 		const observed = readStudyAgentToolCall(call)
-		expect(observed).toEqual({ id: '', name: 'write', arguments: { path: 'note.txt' } })
+		expect(observed).toEqual({ id: 'c1', name: 'write', arguments: { path: 'note.txt' } })
 		expect(Object.is(observed, call)).toBe(false)
 		expect(observed.arguments).toBe(parameters)
 		expect(ids.calls).toEqual([[]])
