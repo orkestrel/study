@@ -1,4 +1,4 @@
-import { createRecorder } from '@orkestrel/test'
+import { createRecorder, requireValue } from '@orkestrel/test'
 import { createScratch, destroyScratch } from '@orkestrel/test/server'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -62,7 +62,26 @@ describe('artifact validators', () => {
 				expect(isArtifactMember(invalid)).toBe(false)
 			}
 			expect(isArtifactClosure({ ...closure, members: [] })).toBe(false)
+			expect(isArtifactClosure({ ...closure, extra: true })).toBe(false)
+			expect(
+				isArtifactClosure(Object.defineProperty({ ...closure }, 'hidden', { value: true })),
+			).toBe(false)
+			const member = requireValue(closure.members[0])
+			expect(isArtifactMember({ ...member, extra: true })).toBe(false)
+			expect(
+				isArtifactMember(Object.defineProperty({ ...member }, 'hidden', { value: true })),
+			).toBe(false)
 			expect(isArtifactLoaderOptions({ ...options, source: {} })).toBe(false)
+			expect(
+				isArtifactLoaderOptions({
+					...options,
+					source: { root: scratch.path, entry: 'index.js', extra: true },
+				}),
+			).toBe(false)
+			expect(isArtifactLoaderOptions({ ...options, extra: true })).toBe(false)
+			expect(
+				isArtifactLoaderOptions(Object.defineProperty({ ...options }, 'hidden', { value: true })),
+			).toBe(false)
 			expect(isArtifactLoaderOptions({ ...options, assets: [false] })).toBe(false)
 			expect(
 				isArtifactMember({ source: '', key: 'plain', digest: '0'.repeat(64), size: Number.NaN }),

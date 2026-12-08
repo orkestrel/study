@@ -97,6 +97,14 @@ describe('custody validators', () => {
 		expect(declaration).not.toHaveProperty('version')
 		expect(isStudyExchangeDeclaration(declaration)).toBe(true)
 		expect(isStudyExchangeDeclaration({ ...declaration, version: '0.40.3' })).toBe(false)
+		expect(
+			isStudyExchangeDeclaration({
+				...declaration,
+				models: Object.defineProperty({ ...declaration.models }, 'hidden', {
+					value: declaration.models.model,
+				}),
+			}),
+		).toBe(false)
 	})
 	it('retains finite foreign readings unchanged through IPC and custody', () => {
 		for (const max of STUDY_FINITE_MEASUREMENTS) {
@@ -249,6 +257,20 @@ describe('custody validators', () => {
 		}
 		expect(isStudyExchangeIdentity(identity)).toBe(true)
 		expect(isStudyExchangeIdentity({ ...identity, role: 'summary' })).toBe(false)
+		expect(isStudyExchangeIdentity({ ...identity, extra: true })).toBe(false)
+		const { step: _step, ...withoutStep } = identity
+		expect(isStudyExchangeIdentity(withoutStep)).toBe(false)
+		expect(
+			isStudyExchangeIdentity({
+				ordinal: 1,
+				goal: 'write',
+				role: 'metadata',
+				stage: 'preflight',
+				method: 'GET',
+				path: '/api/version',
+				step: undefined,
+			}),
+		).toBe(false)
 	})
 
 	it('refuses an observation hole behind a failed executed goal as it refuses one anywhere else', () => {
@@ -312,10 +334,16 @@ describe('custody validators', () => {
 			expect(isStudyCustodyObservation(buildStudyObservation('write', false, change))).toBe(false)
 	})
 
-	it('refuses a manifest that carries a foreign format member', () => {
+	it('refuses a manifest that carries a foreign format member or non-enumerable host key', () => {
 		const manifest = buildCustodyManifest()
 		expect(isStudyCustodyManifest(manifest)).toBe(true)
 		expect(isStudyCustodyManifest({ ...manifest, version: 2 })).toBe(false)
+		expect(
+			isStudyCustodyManifest({
+				...manifest,
+				host: Object.defineProperty({ ...manifest.host }, 'hidden', { value: 'extra' }),
+			}),
+		).toBe(false)
 	})
 
 	it('refuses duplicate, escaping, or unknown execution inventory paths', () => {
@@ -432,12 +460,22 @@ describe('exchange row guards', () => {
 			{ body: 'aGk', size: 2, digest },
 			{ body: 'aGk=', size: -1, digest },
 			{ body: 2, size: 2, digest },
+			{ body: 'aGk=', size: 2, digest, extra: true },
 		])
 			expect(isStudyExchangeBytes(changed)).toBe(false)
 	})
 
 	it('checks replies for status, selected headers, and chunk lengths summing to the size', () => {
-		const reply = requireValue(buildStudyExchangeRows().find((row) => row.phase === 'response'))
+		const row = requireValue(buildStudyExchangeRows().find((entry) => entry.phase === 'response'))
+		const reply = {
+			body: row.body,
+			size: row.size,
+			digest: row.digest,
+			status: row.status,
+			headers: row.headers,
+			chunks: row.chunks,
+		}
+		expect(isStudyExchangeReply(row)).toBe(false)
 		expect(isStudyExchangeReply(reply)).toBe(true)
 		for (const changed of [
 			{ ...reply, status: 199 },
@@ -446,6 +484,7 @@ describe('exchange row guards', () => {
 			{ ...reply, headers: [['content-type', 'text/plain\r\nx-trace: one']] },
 			{ ...reply, chunks: [...reply.chunks, 1] },
 			{ ...reply, chunks: [0, ...reply.chunks] },
+			{ ...reply, extra: true },
 		])
 			expect(isStudyExchangeReply(changed)).toBe(false)
 	})
@@ -455,6 +494,14 @@ describe('exchange row guards', () => {
 		expect(rows.every(isStudyExchangeRow)).toBe(true)
 		const attempt = requireValue(rows.find((row) => row.phase === 'attempt'))
 		const response = requireValue(rows.find((row) => row.phase === 'response'))
+		const reply = {
+			body: response.body,
+			size: response.size,
+			digest: response.digest,
+			status: response.status,
+			headers: response.headers,
+			chunks: response.chunks,
+		}
 		for (const changed of [
 			{ phase: 'complete', count: 0 },
 			{ phase: 'complete', count: 7, extra: true },
@@ -462,6 +509,12 @@ describe('exchange row guards', () => {
 			{ ...response, status: 500 },
 			{ ...attempt, phase: 'retry' },
 			{ ...attempt, reason: 'Refused', phase: 'failure', body: undefined },
+			{
+				...projectStudyExchangeIdentity(attempt),
+				phase: 'failure',
+				reason: 'Ollama refused',
+				response: { ...reply, extra: true },
+			},
 		])
 			expect(isStudyExchangeRow(changed)).toBe(false)
 		expect(
@@ -469,6 +522,14 @@ describe('exchange row guards', () => {
 				...projectStudyExchangeIdentity(attempt),
 				phase: 'failure',
 				reason: 'Ollama refused',
+			}),
+		).toBe(true)
+		expect(
+			isStudyExchangeRow({
+				...projectStudyExchangeIdentity(attempt),
+				phase: 'failure',
+				reason: 'Ollama refused',
+				response: reply,
 			}),
 		).toBe(true)
 	})

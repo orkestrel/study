@@ -126,10 +126,19 @@ describe('Ollama declaration guards', () => {
 		expect(isStudyOllamaMetadata({ calls: 8, bytes: value, duration: 1000 })).toBe(false)
 	})
 
-	it('refuses changed receipts, forbidden own fields, identities and nonfinite options', () => {
+	it('refuses changed receipts, forbidden own fields, extra or non-enumerable keys, identities and nonfinite options', () => {
 		const exact = buildOllamaStep('exact')
+		const capture = buildOllamaStep('capture')
 		expect(isStudyOllamaStep({ ...exact, input: 'f'.repeat(64) })).toBe(false)
 		expect(isStudyOllamaStep({ ...exact, bytes: undefined })).toBe(false)
+		expect(isStudyOllamaStep({ ...exact, extra: true })).toBe(false)
+		expect(isStudyOllamaStep(Object.defineProperty({ ...exact }, 'hidden', { value: true }))).toBe(
+			false,
+		)
+		expect(isStudyOllamaStep({ ...capture, extra: true })).toBe(false)
+		expect(
+			isStudyOllamaStep(Object.defineProperty({ ...capture }, 'hidden', { value: true })),
+		).toBe(false)
 		expect(isStudyOllamaStep({ ...buildOllamaStep(), input: undefined })).toBe(false)
 		expect(isStudyOllamaStep({ ...buildOllamaStep(), ordinal: 0 })).toBe(false)
 		expect(isStudyOllamaStep({ ...buildOllamaStep(), role: 'maintenance' })).toBe(false)
@@ -137,8 +146,18 @@ describe('Ollama declaration guards', () => {
 		expect(
 			isStudyOllamaPolicy({ ...exact.policy, options: { num_predict: 1, temperature: Infinity } }),
 		).toBe(false)
+		expect(isStudyOllamaPolicy({ ...exact.policy, extra: true })).toBe(false)
+		expect(
+			isStudyOllamaPolicy({
+				...exact.policy,
+				options: Object.defineProperty({ num_predict: 1 }, 'hidden', { value: 0.5 }),
+			}),
+		).toBe(false)
+		expect(isStudyOllamaModel({ name: 'model', digest: 'a'.repeat(64), extra: true })).toBe(false)
 		expect(isStudyOllamaModel({ name: 'model', digest: 'x'.repeat(64) })).toBe(false)
+		expect(isStudyOllamaMetadata({ calls: 1, bytes: 1, duration: 1, extra: true })).toBe(false)
 		expect(isStudyOllamaMetadata({ calls: 1, bytes: 1, duration: NaN })).toBe(false)
+		expect(isStudySystemOnePolicy({ model: 'decision', tokens: 128, extra: true })).toBe(false)
 	})
 
 	it('contains revoked proxies and throwing accessors without throwing', () => {

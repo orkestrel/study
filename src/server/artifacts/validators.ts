@@ -1,6 +1,6 @@
 import type { ArtifactClosure, ArtifactLoaderOptions, ArtifactMember } from './types.js'
 import { arrayOf, holds, isArray, isNumber, isRecord, isString } from '@orkestrel/contract'
-import { isStudyDigest } from '@src/core'
+import { isStudyDigest, matchesStudyKeys } from '@src/core'
 import { ARTIFACT_FILES, ARTIFACT_ROOTS } from './constants.js'
 import { matchesArtifactCredential } from './helpers.js'
 
@@ -47,6 +47,11 @@ export function isArtifactLoaderOptions(value: unknown): value is ArtifactLoader
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(
+				value,
+				['entries', 'roots'],
+				['source', 'instrument', 'excluded', 'assets'],
+			) &&
 			isArray(value.entries) &&
 			value.entries.length <= ARTIFACT_FILES &&
 			arrayOf(isString)(value.entries) &&
@@ -54,7 +59,10 @@ export function isArtifactLoaderOptions(value: unknown): value is ArtifactLoader
 			value.roots.length <= ARTIFACT_ROOTS &&
 			arrayOf(isString)(value.roots) &&
 			(value.source === undefined ||
-				(isRecord(value.source) && isString(value.source.root) && isString(value.source.entry))) &&
+				(isRecord(value.source) &&
+					matchesStudyKeys(value.source, ['root', 'entry']) &&
+					isString(value.source.root) &&
+					isString(value.source.entry))) &&
 			(value.instrument === undefined || isString(value.instrument)) &&
 			(value.excluded === undefined ||
 				(isArray(value.excluded) &&
@@ -79,6 +87,7 @@ export function isArtifactMember(value: unknown): value is ArtifactMember {
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(value, ['source', 'key', 'digest', 'size']) &&
 			isString(value.source) &&
 			isArtifactKey(value.key) &&
 			isStudyDigest(value.digest) &&
@@ -100,6 +109,7 @@ export function isArtifactClosure(value: unknown): value is ArtifactClosure {
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(value, ['destination', 'digest', 'options', 'members']) &&
 			isString(value.destination) &&
 			isStudyDigest(value.digest) &&
 			isArtifactLoaderOptions(value.options) &&

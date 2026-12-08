@@ -1,5 +1,5 @@
 import type { StudyClosure } from './types.js'
-import { isStudyDigest, isStudyName } from '@src/core'
+import { isStudyDigest, isStudyName, matchesStudyKeys } from '@src/core'
 import { holds, isRecord, isString } from '@orkestrel/contract'
 import { isArtifactClosure } from '../artifacts/validators.js'
 import { isStudyIdentity } from '../processes/validators.js'
@@ -16,6 +16,16 @@ export function isStudyClosure(value: unknown): value is StudyClosure {
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(value, [
+				'closure',
+				'root',
+				'entry',
+				'target',
+				'profile',
+				'source',
+				'identity',
+				'fingerprint',
+			]) &&
 			isArtifactClosure(value.closure) &&
 			isString(value.root) &&
 			isString(value.entry) &&

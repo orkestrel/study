@@ -200,6 +200,7 @@ export function isStudyCustodyManifest(value: unknown): value is StudyManifest {
 			(value.identity.provider !== undefined && !isStudyDigest(value.identity.provider)) ||
 			(value.qualification !== undefined && !isStudyDigest(value.qualification)) ||
 			!isRecord(value.host) ||
+			!matchesStudyKeys(value.host, [], Object.keys(value.host)) ||
 			!Object.values(value.host).every((entry) => isString(entry)) ||
 			!isArray(value.schedule)
 		)
@@ -472,6 +473,7 @@ export function isStudyExchangeBytes(value: unknown): value is StudyExchangeByte
 	return holds(() => {
 		if (
 			!isRecord(value) ||
+			!matchesStudyKeys(value, ['body', 'size', 'digest']) ||
 			!isString(value.body) ||
 			!isNumber(value.size) ||
 			!Number.isSafeInteger(value.size) ||
@@ -500,6 +502,7 @@ export function isStudyExchangeIdentity(value: unknown): value is StudyExchangeI
 	return holds(() => {
 		if (
 			!isRecord(value) ||
+			!matchesStudyKeys(value, ['ordinal', 'goal', 'role', 'path', 'method', 'stage'], ['step']) ||
 			!isNumber(value.ordinal) ||
 			!Number.isSafeInteger(value.ordinal) ||
 			value.ordinal <= 0 ||
@@ -510,6 +513,7 @@ export function isStudyExchangeIdentity(value: unknown): value is StudyExchangeI
 			return false
 		if (value.stage === 'execution')
 			return (
+				matchesStudyKeys(value, ['ordinal', 'goal', 'role', 'path', 'method', 'stage', 'step']) &&
 				(value.role === 'agent' || value.role === 'judge' || value.role === 'triage') &&
 				value.method === 'POST' &&
 				value.path ===
@@ -522,7 +526,8 @@ export function isStudyExchangeIdentity(value: unknown): value is StudyExchangeI
 				Number.isSafeInteger(value.step) &&
 				value.step > 0
 			)
-		if (Object.hasOwn(value, 'step')) return false
+		if (!matchesStudyKeys(value, ['ordinal', 'goal', 'role', 'path', 'method', 'stage']))
+			return false
 		if (value.stage === 'maintenance')
 			return (
 				value.role === 'maintenance' && value.method === 'POST' && value.path === '/api/generate'
@@ -549,13 +554,12 @@ export function isStudyExchangeReply(value: unknown): value is StudyExchangeRepl
 	return holds(
 		() =>
 			isRecord(value) &&
-			isStudyExchangeBytes(value) &&
-			'status' in value &&
+			matchesStudyKeys(value, ['body', 'size', 'digest', 'status', 'headers', 'chunks']) &&
+			isStudyExchangeBytes({ body: value.body, size: value.size, digest: value.digest }) &&
 			isNumber(value.status) &&
 			Number.isSafeInteger(value.status) &&
 			value.status >= 200 &&
 			value.status <= 599 &&
-			'headers' in value &&
 			isArray(value.headers) &&
 			value.headers.every(
 				(header) =>
@@ -565,7 +569,6 @@ export function isStudyExchangeReply(value: unknown): value is StudyExchangeRepl
 					isString(header[1]) &&
 					!/[\r\n]/.test(header[1]),
 			) &&
-			'chunks' in value &&
 			isArray(value.chunks) &&
 			value.chunks.every((size) => isNumber(size) && Number.isSafeInteger(size) && size > 0) &&
 			value.chunks.reduce<number>((total, size) => total + (isNumber(size) ? size : 0), 0) ===
@@ -593,6 +596,7 @@ export function isStudyExchangeDeclaration(value: unknown): value is StudyExchan
 			value.phase !== 'declaration' ||
 			!isStudyCustodyName(value.trial) ||
 			!isRecord(value.models) ||
+			!matchesStudyKeys(value.models, [], Object.keys(value.models)) ||
 			Object.keys(value.models).length === 0 ||
 			!Object.values(value.models).every(isStudyOllamaModel) ||
 			!isStudyOllamaMetadata(value.metadata) ||
@@ -655,25 +659,60 @@ export function isStudyExchangeRow(value: unknown): value is StudyExchangeRow {
 				value.count > 0
 			)
 		const identity = ['phase', 'ordinal', 'goal', 'role', 'path', 'method', 'stage']
-		if (!isStudyExchangeIdentity(value)) return false
 		if (value.phase === 'attempt')
 			return (
 				matchesStudyKeys(value, [...identity, 'body', 'size', 'digest'], ['step']) &&
-				isStudyExchangeBytes(value)
+				isStudyExchangeIdentity({
+					ordinal: value.ordinal,
+					goal: value.goal,
+					role: value.role,
+					path: value.path,
+					method: value.method,
+					stage: value.stage,
+					...(Object.hasOwn(value, 'step') ? { step: value.step } : {}),
+				}) &&
+				isStudyExchangeBytes({ body: value.body, size: value.size, digest: value.digest })
 			)
-		if (value.phase === 'response')
-			return (
-				matchesStudyKeys(
+		if (value.phase === 'response') {
+			if (
+				!matchesStudyKeys(
 					value,
 					[...identity, 'body', 'size', 'digest', 'status', 'headers', 'chunks'],
 					['step'],
-				) &&
-				isStudyExchangeReply(value) &&
-				value.status < 300
+				) ||
+				!isStudyExchangeIdentity({
+					ordinal: value.ordinal,
+					goal: value.goal,
+					role: value.role,
+					path: value.path,
+					method: value.method,
+					stage: value.stage,
+					...(Object.hasOwn(value, 'step') ? { step: value.step } : {}),
+				})
 			)
+				return false
+			const reply: unknown = {
+				body: value.body,
+				size: value.size,
+				digest: value.digest,
+				status: value.status,
+				headers: value.headers,
+				chunks: value.chunks,
+			}
+			return isStudyExchangeReply(reply) && reply.status < 300
+		}
 		return (
 			value.phase === 'failure' &&
 			matchesStudyKeys(value, [...identity, 'reason'], ['step', 'response']) &&
+			isStudyExchangeIdentity({
+				ordinal: value.ordinal,
+				goal: value.goal,
+				role: value.role,
+				path: value.path,
+				method: value.method,
+				stage: value.stage,
+				...(Object.hasOwn(value, 'step') ? { step: value.step } : {}),
+			}) &&
 			isString(value.reason) &&
 			(value.response === undefined || isStudyExchangeReply(value.response))
 		)

@@ -19,10 +19,31 @@ import {
 
 describe('process validators', () => {
 	it('contains hostile property reads after admitting a plain record', () => {
+		const required = new Map<unknown, Record<string, unknown>>([
+			[isStudyFrame, { id: 0, operation: 'goal', value: true }],
+			[isStudyProcessFailure, { cause: 'infrastructure', message: 'fail' }],
+			[isStudyCharge, { role: 'tool', tokens: 0, bytes: 0 }],
+			[isStudyEvidence, { event: 'saved', goal: 'write', value: 'one' }],
+			[isStudyTrial, { id: 'trial', scenario: 'first', arm: 'tool', repetition: 0 }],
+			[
+				isStudyIdentity,
+				{
+					agent: 'a'.repeat(64),
+					runtime: 'a'.repeat(64),
+					content: 'a'.repeat(64),
+					subject: 'a'.repeat(64),
+					instrument: 'a'.repeat(64),
+					fixtures: 'a'.repeat(64),
+					profile: 'a'.repeat(64),
+				},
+			],
+		])
 		for (const guard of STUDY_PROCESS_GUARDS) {
+			const seed = required.get(guard)
+			if (seed === undefined) throw new Error('Missing required keys for process guard')
 			const reads = createRecorder<[]>()
 			const hostile = new Proxy(
-				{},
+				{ ...seed },
 				{
 					get() {
 						reads.handler()
@@ -30,8 +51,6 @@ describe('process validators', () => {
 					},
 				},
 			)
-			// Frame reads only after its enumerable-key cardinality passes.
-			Object.assign(hostile, { id: 0, operation: 'goal', value: true })
 			expect(guard(hostile)).toBe(false)
 			expect(reads.calls).toEqual([[]])
 			const revoked = Proxy.revocable({}, {})
@@ -68,8 +87,12 @@ describe('process validators', () => {
 			false,
 		)
 		expect(isStudyCharge({ role: 'tool', tokens: Infinity, bytes: 0 })).toBe(false)
+		expect(isStudyCharge({ role: 'tool', tokens: 0, bytes: 0, extra: true })).toBe(false)
 		expect(isStudyCharge({ role: 'foreign', tokens: 0, bytes: 0 })).toBe(false)
 		expect(isStudyProcessFailure({ cause: 'deadline', message: 'expired' })).toBe(true)
+		expect(isStudyProcessFailure({ cause: 'deadline', message: 'expired', extra: true })).toBe(
+			false,
+		)
 		expect(isStudyProcessFailure({ cause: 'deadline', message: 'expired', role: 'judge' })).toBe(
 			true,
 		)
@@ -83,12 +106,19 @@ describe('process validators', () => {
 		expect(isStudyProcessFailure({ cause: 'content', message: 'unusable' })).toBe(true)
 		expect(isStudyProcessFailure({ cause: 'Content', message: 'unusable' })).toBe(false)
 		expect(isStudyEvidence({ event: 'saved', goal: 'write', value: 'one' })).toBe(true)
+		expect(isStudyEvidence({ event: 'saved', goal: 'write', value: 'one', extra: true })).toBe(
+			false,
+		)
 		expect(isStudyEvidence({ event: 'saved', goal: '', value: 'one' })).toBe(false)
 		expect(isStudyTrial({ id: 'trial', scenario: 'first', arm: 'tool', repetition: 0 })).toBe(true)
+		expect(
+			isStudyTrial({ id: 'trial', scenario: 'first', arm: 'tool', repetition: 0, extra: true }),
+		).toBe(false)
 		expect(isStudyTrial({ id: 'trial', scenario: 'first', arm: 'tool', repetition: -1 })).toBe(
 			false,
 		)
 		expect(isStudyIdentity(buildStudyManifest().identity)).toBe(true)
+		expect(isStudyIdentity({ ...buildStudyManifest().identity, extra: true })).toBe(false)
 		expect(isStudyIdentity({})).toBe(false)
 		const { agent, ...unselected } = buildStudyManifest().identity
 		expect(agent).toMatch(/^[a-f0-9]{64}$/)
@@ -164,6 +194,10 @@ describe('isStudyReplaySelection', () => {
 			{},
 			{ ...selection, result: '' },
 			{ ...selection, prefix: {} },
+			{
+				...selection,
+				prefix: Object.defineProperty({ 'r1-first-small': 2 }, 'hidden', { value: 1 }),
+			},
 			{ ...selection, prefix: { 'r1-first-small': 0 } },
 			{ ...selection, prefix: { 'r1-first-small': 1.5 } },
 			{ ...selection, prefix: { con: 1 } },

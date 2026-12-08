@@ -7,7 +7,7 @@ import type {
 	StudySystemOneResponse,
 } from './types.js'
 import { holds, isBoolean, isNumber, isRecord, isString } from '@orkestrel/contract'
-import { STUDY_NAME } from '@src/core'
+import { STUDY_NAME, matchesStudyKeys } from '@src/core'
 import { hashStudyBytes } from '../helpers.js'
 
 /** Checks whether a value declares independent positive metadata allowances.
@@ -22,6 +22,7 @@ export function isStudyOllamaMetadata(value: unknown): value is StudyOllamaMetad
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(value, ['calls', 'bytes', 'duration']) &&
 			isNumber(value.calls) &&
 			Number.isSafeInteger(value.calls) &&
 			value.calls > 0 &&
@@ -46,6 +47,7 @@ export function isStudyOllamaModel(value: unknown): value is StudyOllamaModel {
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(value, ['name', 'digest']) &&
 			isString(value.name) &&
 			value.name.length > 0 &&
 			isString(value.digest) &&
@@ -65,12 +67,14 @@ export function isStudyOllamaPolicy(value: unknown): value is StudyOllamaPolicy 
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(value, ['model', 'options', 'think', 'strict', 'length']) &&
 			isString(value.model) &&
 			value.model.length > 0 &&
 			isBoolean(value.think) &&
 			isBoolean(value.strict) &&
 			isBoolean(value.length) &&
 			isRecord(value.options) &&
+			matchesStudyKeys(value.options, [], Object.keys(value.options)) &&
 			Object.values(value.options).every((entry) => isNumber(entry) && Number.isFinite(entry)) &&
 			isNumber(value.options.num_predict) &&
 			Number.isSafeInteger(value.options.num_predict) &&
@@ -90,6 +94,7 @@ export function isStudySystemOnePolicy(value: unknown): value is StudySystemOneP
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(value, ['model', 'tokens']) &&
 			isString(value.model) &&
 			value.model.length > 0 &&
 			isNumber(value.tokens) &&
@@ -137,6 +142,11 @@ export function isStudyOllamaStep(value: unknown): value is StudyOllamaStep {
 	return holds(() => {
 		if (
 			!isRecord(value) ||
+			!matchesStudyKeys(
+				value,
+				['ordinal', 'goal', 'role', 'path', 'policy', 'admission'],
+				['bytes', 'body', 'input'],
+			) ||
 			!isNumber(value.ordinal) ||
 			!Number.isSafeInteger(value.ordinal) ||
 			value.ordinal <= 0 ||
@@ -155,19 +165,35 @@ export function isStudyOllamaStep(value: unknown): value is StudyOllamaStep {
 			return false
 		if (value.admission === 'capture')
 			return (
+				matchesStudyKeys(value, [
+					'ordinal',
+					'goal',
+					'role',
+					'path',
+					'policy',
+					'admission',
+					'bytes',
+				]) &&
 				isNumber(value.bytes) &&
 				Number.isSafeInteger(value.bytes) &&
-				value.bytes > 0 &&
-				!Object.hasOwn(value, 'body') &&
-				!Object.hasOwn(value, 'input')
+				value.bytes > 0
 			)
 		return (
 			value.admission === 'exact' &&
+			matchesStudyKeys(value, [
+				'ordinal',
+				'goal',
+				'role',
+				'path',
+				'policy',
+				'admission',
+				'body',
+				'input',
+			]) &&
 			isString(value.body) &&
 			value.body.length > 0 &&
 			isString(value.input) &&
-			value.input === hashStudyBytes(value.body) &&
-			!Object.hasOwn(value, 'bytes')
+			value.input === hashStudyBytes(value.body)
 		)
 	})
 }

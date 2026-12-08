@@ -77,6 +77,7 @@ export function isStudyReplaySelection(value: unknown): value is StudyOllamaRepl
 			value.result.length > 0 &&
 			isBoolean(value.offline) &&
 			isRecord(value.prefix) &&
+			matchesStudyKeys(value.prefix, [], Object.keys(value.prefix)) &&
 			Object.keys(value.prefix).length > 0 &&
 			Object.entries(value.prefix).every(
 				([trial, count]) =>
@@ -97,10 +98,7 @@ export function isStudyFrame(value: unknown): value is StudyFrame {
 	return holds(
 		() =>
 			isRecord(value) &&
-			Object.keys(value).length === 3 &&
-			Object.hasOwn(value, 'id') &&
-			Object.hasOwn(value, 'operation') &&
-			Object.hasOwn(value, 'value') &&
+			matchesStudyKeys(value, ['id', 'operation', 'value']) &&
 			isNumber(value.id) &&
 			Number.isSafeInteger(value.id) &&
 			value.id >= 0 &&
@@ -134,6 +132,7 @@ export function isStudyProcessFailure(value: unknown): value is StudyFailure {
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(value, ['cause', 'message'], ['role', 'stop']) &&
 			isString(value.message) &&
 			isStudyCause(value.cause) &&
 			(value.role === undefined || isStudyRole(value.role)) &&
@@ -154,6 +153,7 @@ export function isStudyCharge(value: unknown): value is StudyCharge {
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(value, ['role', 'tokens', 'bytes']) &&
 			isStudyRole(value.role) &&
 			isNumber(value.tokens) &&
 			Number.isSafeInteger(value.tokens) &&
@@ -176,6 +176,7 @@ export function isStudyEvidence(value: unknown): value is StudyEvidence {
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(value, ['event', 'goal', 'value']) &&
 			isStudyName(value.event) &&
 			isStudyName(value.goal) &&
 			isJSONValue(value.value),
@@ -194,6 +195,7 @@ export function isStudyTrial(value: unknown): value is StudyTrial {
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(value, ['id', 'scenario', 'arm', 'repetition']) &&
 			isStudyName(value.id) &&
 			isStudyName(value.scenario) &&
 			isStudyName(value.arm) &&
@@ -215,6 +217,11 @@ export function isStudyIdentity(value: unknown): value is StudyIdentity {
 	return holds(
 		() =>
 			isRecord(value) &&
+			matchesStudyKeys(
+				value,
+				['agent', 'runtime', 'content', 'subject', 'instrument', 'fixtures', 'profile'],
+				['provider'],
+			) &&
 			isStudyDigest(value.agent) &&
 			isStudyDigest(value.runtime) &&
 			isStudyDigest(value.content) &&
