@@ -99,31 +99,31 @@
 		"@orkestrel/console": "^0.0.26",
 		"@orkestrel/contract": "^0.0.29",
 		"@orkestrel/emitter": "^0.0.21",
-		"@orkestrel/ndjson": "^0.0.22",
-		"@orkestrel/ollama": "^0.0.49",
+		"@orkestrel/ndjson": "^0.0.23",
+		"@orkestrel/ollama": "^0.0.50",
 		"@orkestrel/process": "^0.0.25",
 		"@orkestrel/timeout": "^0.0.22",
-		"@orkestrel/tool": "^0.0.28"
+		"@orkestrel/tool": "^0.0.29"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
-		"@orkestrel/agent": "^0.0.53",
-		"@orkestrel/guide": "^0.0.37",
-		"@orkestrel/mcp": "^0.0.48",
-		"@orkestrel/probe": "^0.0.35",
-		"@orkestrel/router": "^0.0.27",
-		"@orkestrel/scaffold": "^0.0.156",
-		"@orkestrel/server": "^0.0.33",
-		"@orkestrel/test": "^0.0.55",
+		"@orkestrel/agent": "^0.0.54",
+		"@orkestrel/guide": "^0.0.38",
+		"@orkestrel/mcp": "^0.0.49",
+		"@orkestrel/probe": "^0.0.36",
+		"@orkestrel/router": "^0.0.28",
+		"@orkestrel/scaffold": "^0.0.159",
+		"@orkestrel/server": "^0.0.34",
+		"@orkestrel/test": "^0.0.57",
 		"@types/node": "^26.6.11",
-		"oxfmt": "^0.81.0",
-		"oxlint": "^1.96.0",
+		"oxfmt": "^0.82.0",
+		"oxlint": "1.96.0",
 		"typescript": "^7.0.2",
 		"vite": "^8.4.1",
 		"vitest": "^5.1.2"
 	},
 	"peerDependencies": {
-		"@orkestrel/agent": "^0.0.53"
+		"@orkestrel/agent": "^0.0.54"
 	},
 	"peerDependenciesMeta": {
 		"@orkestrel/agent": {
@@ -138,6 +138,6 @@
 		}
 	},
 	"engines": {
-		"node": "^22.18.0 || >=24.4.0"
+		"node": ">=22.18.0"
 	}
 }
