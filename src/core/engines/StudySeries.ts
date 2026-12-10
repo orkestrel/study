@@ -15,7 +15,12 @@ import type {
 	StudyTrial,
 	StudyWager,
 } from '../types.js'
-import type { StudyMeterEvent, StudyScopeInterface } from './types.js'
+import type {
+	StudyMeterEvent,
+	StudyScopeInterface,
+	StudySeriesInterface,
+	StudyTrialLeaseInterface,
+} from './types.js'
 import { Budget } from '@orkestrel/budget'
 import {
 	attempt,
@@ -24,6 +29,7 @@ import {
 	holds,
 	isArray,
 	isRecord,
+	pickDefined,
 } from '@orkestrel/contract'
 import { STUDY_WAGER_ALPHA, STUDY_WAGER_START } from '../constants.js'
 import { isStudyError, StudyError } from '../errors.js'
@@ -58,7 +64,7 @@ import { StudyTrialLease } from './StudyTrialLease.js'
  * attempts.length === series.result?.attempts.length // true
  * ```
  */
-export class StudySeries {
+export class StudySeries implements StudySeriesInterface {
 	#options: StudySeriesOptions
 	#executed = false
 	#result: StudySeriesResult | undefined
@@ -383,7 +389,15 @@ export class StudySeries {
 			failure: undefined,
 		})
 		const prior = control.failure
-		const lease = new StudyTrialLease(trial, this.#options, control, series, deadline)
+		const lease = new StudyTrialLease(trial, {
+			limit: this.#options.manifest.bounds.trial,
+			driver: this.#options.driver,
+			store: this.#options.store,
+			...pickDefined({ seed: this.#options.seed }),
+			control,
+			series,
+			deadline,
+		})
 		const executed = await this.#executeGoals(trial, scenario, lease, control, series, output)
 		const cleanup = await this.#release(lease, control, series)
 		const failure = control.failure
@@ -447,9 +461,9 @@ export class StudySeries {
 	async #executeGoals(
 		trial: StudyTrial,
 		scenario: StudyScenario,
-		lease: StudyTrialLease,
+		lease: StudyTrialLeaseInterface,
 		control: StudyControl,
-		series: StudyScope,
+		series: StudyScopeInterface,
 		output: Budget<number>,
 	): Promise<readonly StudyObservation[]> {
 		const observations: StudyObservation[] = []
@@ -516,9 +530,9 @@ export class StudySeries {
 
 	// Closes the lease, then rechecks the series ceiling, and returns the lease's cleanup failure.
 	async #release(
-		lease: StudyTrialLease,
+		lease: StudyTrialLeaseInterface,
 		control: StudyControl,
-		series: StudyScope,
+		series: StudyScopeInterface,
 	): Promise<StudyFailure | undefined> {
 		const cleanup = await lease.close()
 		try {
@@ -535,7 +549,7 @@ export class StudySeries {
 		session: StudySessionInterface,
 		evidence: StudySinkInterface,
 		control: StudyControl,
-		parents: readonly StudyScope[],
+		parents: readonly StudyScopeInterface[],
 		outputs: ReadonlyArray<Budget<number>>,
 	): Promise<StudyObservation> {
 		const started = performance.now()
@@ -576,7 +590,7 @@ export class StudySeries {
 		control: StudyControl,
 		scope: StudyScope,
 		meter: StudyMeter,
-		parents: readonly StudyScope[],
+		parents: readonly StudyScopeInterface[],
 		outputs: ReadonlyArray<Budget<number>>,
 	): Promise<StudyProduct | undefined> {
 		const bounds = this.#options.manifest.bounds

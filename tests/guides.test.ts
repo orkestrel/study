@@ -13,20 +13,11 @@ const MODULES = Object.freeze({
  * Declarations deliberately kept out of the barrel, as `computeSymbolKey` strings.
  *
  * A class that one-class-per-file evicted from its only owner stays exported from its file and
- * out of the barrel when its constructor takes a value only that owner produces, or when the
- * owner's public value is a projection of the instance rather than the instance. Naming it here
- * makes that intentional, and the second assertion on it fails when a name here stops being
- * stranded, so the list cannot rot.
+ * out of the barrel only for a demonstrated technical cause. Naming it here makes that
+ * intentional, and the second assertion on it fails when a name here stops being stranded, so the
+ * list cannot rot. The package barrels every implementation class, so the list is empty.
  */
-const INTERNAL: readonly string[] = Object.freeze([
-	'class StudyAgentScriptGoal',
-	'class StudyAgentTraceGoal',
-	'class StudyLaunchChild',
-	'class StudyOllamaExchange',
-	'class StudyOllamaGoal',
-	'class StudyTaskChild',
-	'class StudyTrialLease',
-])
+const INTERNAL: readonly string[] = Object.freeze([])
 
 await new GuideCommand({
 	root: new URL('../', import.meta.url),

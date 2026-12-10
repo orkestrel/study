@@ -1,4 +1,9 @@
-import type { StudyTaskOptions, StudyTaskRequest, StudyTaskResult } from './types.js'
+import type {
+	StudyTaskInterface,
+	StudyTaskOptions,
+	StudyTaskRequest,
+	StudyTaskResult,
+} from './types.js'
 import { StudyError } from '@src/core'
 import { isRecord } from '@orkestrel/contract'
 import { STUDY_FRAME_BYTES, STUDY_TASK_DURATION } from './constants.js'
@@ -15,7 +20,7 @@ import { StudyTaskChild } from './StudyTaskChild.js'
  * result.instrument // the active instrumentation digest
  * ```
  */
-export class StudyTask {
+export class StudyTask implements StudyTaskInterface {
 	#options: StudyTaskOptions
 	/** Owns the built child route and captured source selection.
 	 * @param options - Consumer root, runtime entry, adapter, and admitted dependencies.
@@ -38,6 +43,6 @@ export class StudyTask {
 		if (Buffer.byteLength(JSON.stringify(input)) > STUDY_FRAME_BYTES)
 			throw new StudyError('CONFIG', 'Adapter input exceeds the frame allowance')
 		// Each call supervises its own child, so concurrent calls never share event state.
-		return new StudyTaskChild(this.#options, duration, signal).execute(input)
+		return new StudyTaskChild({ ...this.#options, duration, signal }).execute(input)
 	}
 }

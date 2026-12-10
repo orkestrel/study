@@ -21,6 +21,7 @@ import {
 	matchesStudyKeys,
 	normalizeStudyProfile,
 	omitStudyAbsent,
+	refuseStudyOption,
 	scanStudyLabelSheetFaults,
 	validateStudyInputs,
 } from '../../../src/core/helpers.js'
@@ -798,5 +799,26 @@ describe('advanceStudyWager', () => {
 				expect.objectContaining({ code: 'CONFIG' }),
 			)
 		}
+	})
+})
+
+describe('refuseStudyOption', () => {
+	it('maps a missing option to a CONFIG error naming its path', () => {
+		const error = refuseStudyOption({ reason: 'missing', path: ['latch'], key: 'latch' })
+		expect(error).toBeInstanceOf(StudyError)
+		expect(error.code).toBe('CONFIG')
+		expect(error.message).toContain('latch')
+	})
+
+	it('maps an invalid option to a CONFIG error naming its key', () => {
+		const error = refuseStudyOption({
+			reason: 'invalid',
+			path: ['bytes'],
+			key: 'bytes',
+			limit: 'a nonnegative safe integer',
+			received: -1,
+		})
+		expect(error.code).toBe('CONFIG')
+		expect(error.message).toContain('bytes')
 	})
 })

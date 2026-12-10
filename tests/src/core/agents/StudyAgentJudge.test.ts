@@ -18,7 +18,7 @@ describe('StudyAgentJudge', () => {
 		const plain = createOllamaJudgeFixture(STUDY_OLLAMA_ORIGIN, plainWire.fetch)
 		const latch = createStudyLatch()
 		const inner = createOllamaJudgeFixture(STUDY_OLLAMA_ORIGIN, judgedWire.fetch)
-		const judge = new StudyAgentJudge(inner, latch)
+		const judge = new StudyAgentJudge(inner, { latch })
 		expect([judge.id, judge.name, judge.model]).toEqual([inner.id, inner.name, inner.model])
 		const signal = new AbortController().signal
 		const expected = await plain.ask(STUDY_JUDGE_REQUEST, signal)
@@ -31,10 +31,9 @@ describe('StudyAgentJudge', () => {
 	it('retains a thrown judge failure with its identity and rethrows that same value', async () => {
 		const wire = createOllamaFetch([{ path: '/api/generate', body: 'unavailable', status: 500 }])
 		const latch = createStudyLatch()
-		const judge = new StudyAgentJudge(
-			createOllamaJudgeFixture(STUDY_OLLAMA_ORIGIN, wire.fetch),
+		const judge = new StudyAgentJudge(createOllamaJudgeFixture(STUDY_OLLAMA_ORIGIN, wire.fetch), {
 			latch,
-		)
+		})
 		const outcome = await judge.ask(STUDY_JUDGE_REQUEST, new AbortController().signal).then(
 			() => undefined,
 			(error: unknown) => error,
@@ -49,15 +48,29 @@ describe('StudyAgentJudge', () => {
 		const retained = new StudyError('FAULT', 'Earlier transport failure')
 		const wire = createOllamaFetch()
 		const latch = createStudyLatch({ error: retained })
-		const judge = new StudyAgentJudge(
-			createOllamaJudgeFixture(STUDY_OLLAMA_ORIGIN, wire.fetch),
+		const judge = new StudyAgentJudge(createOllamaJudgeFixture(STUDY_OLLAMA_ORIGIN, wire.fetch), {
 			latch,
-		)
+		})
 		await expect(judge.ask(STUDY_JUDGE_REQUEST, new AbortController().signal)).rejects.toBe(
 			retained,
 		)
 		expect(wire.requests).toEqual([])
 		expect(latch.failures.calls).toEqual([])
+	})
+
+	it('refuses an absent or incomplete failure owner with a CONFIG error', () => {
+		const inner = createOllamaJudgeFixture(STUDY_OLLAMA_ORIGIN, createOllamaFetch().fetch)
+		const refused = [
+			undefined,
+			{},
+			{ latch: undefined },
+			{ latch: { check: createStudyLatch().check } },
+		]
+		for (const options of refused) {
+			expect(() => Reflect.construct(StudyAgentJudge, [inner, options])).toThrow(
+				expect.objectContaining({ code: 'CONFIG' }),
+			)
+		}
 	})
 
 	it.each([
@@ -69,7 +82,7 @@ describe('StudyAgentJudge', () => {
 		async (_name, thrown) => {
 			const rejected = createRejectedStudyJudge(thrown)
 			const latch = createStudyLatch()
-			const judge = new StudyAgentJudge(rejected, latch)
+			const judge = new StudyAgentJudge(rejected, { latch })
 			const outcome = await judge.ask(STUDY_JUDGE_REQUEST, new AbortController().signal).then(
 				() => undefined,
 				(error: unknown) => ({ error }),

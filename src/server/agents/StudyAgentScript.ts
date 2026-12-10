@@ -1,9 +1,23 @@
 import type { StudyTicketInterface } from '@src/core'
-import type { Message, ProviderDelta, ProviderInterface, ProviderResult } from '@orkestrel/agent'
-import type { StudyAgentPlan, StudyAgentResponse, StudyAgentScriptOptions } from './types.js'
-import { StudyError, failStudyTicket } from '@src/core'
+import type { Message, ProviderDelta, ProviderResult } from '@orkestrel/agent'
+import type {
+	StudyAgentPlan,
+	StudyAgentResponse,
+	StudyAgentScriptInterface,
+	StudyAgentScriptOptions,
+} from './types.js'
+import { StudyError, failStudyTicket, refuseStudyOption } from '@src/core'
 import { isBudgetError } from '@orkestrel/budget'
-import { cloneJSONValue, isArray, isNonEmptyString } from '@orkestrel/contract'
+import {
+	andOf,
+	cloneJSONValue,
+	isArray,
+	isNonEmptyString,
+	isNonNegativeInteger,
+	isSafeInteger,
+	requiredOption,
+	resolveOptions,
+} from '@orkestrel/contract'
 import { randomUUID } from 'node:crypto'
 import { encodeStudyJSON } from '../helpers.js'
 import {
@@ -26,7 +40,7 @@ import { StudyAgentScriptGoal } from './StudyAgentScriptGoal.js'
  * script.clear()
  * ```
  */
-export class StudyAgentScript implements ProviderInterface {
+export class StudyAgentScript implements StudyAgentScriptInterface {
 	readonly id = randomUUID()
 	readonly name = 'scripted-study'
 	readonly model: string
@@ -42,13 +56,18 @@ export class StudyAgentScript implements ProviderInterface {
 	 * @throws StudyError - Thrown with code `CONFIG` when the bound is not a nonnegative safe integer or the model is not a non-empty string
 	 */
 	constructor(options: StudyAgentScriptOptions) {
-		const { bytes, model } = options
-		if (!Number.isSafeInteger(bytes) || bytes < 0)
-			throw new StudyError('CONFIG', 'Scripted byte bound must be a nonnegative safe integer')
-		if (!isNonEmptyString(model))
-			throw new StudyError('CONFIG', 'Scripted model must be a non-empty string')
-		this.#bytes = bytes
-		this.model = model
+		const resolved = resolveOptions(
+			options,
+			{
+				bytes: requiredOption(andOf(isSafeInteger, isNonNegativeInteger), {
+					limit: 'a nonnegative safe integer',
+				}),
+				model: requiredOption(isNonEmptyString, { limit: 'a non-empty string' }),
+			},
+			{ door: 'StudyAgentScript', refuse: refuseStudyOption },
+		)
+		this.#bytes = resolved.bytes
+		this.model = resolved.model
 	}
 
 	/**

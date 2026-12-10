@@ -12,6 +12,7 @@ import type { FileHandle } from 'node:fs/promises'
 import type { StudyExchangeHistory, StudySealedResult } from '../stores/types.js'
 import type { StudyOllamaKeyedSelection, StudyOllamaReplaySelection } from '../ollama/types.js'
 import type {
+	StudyCommandInterface,
 	StudyCommandOptions,
 	StudyExecutionRequest,
 	StudyGradeRequest,
@@ -34,6 +35,7 @@ import {
 	filterStudyCriteria,
 	filterStudyGoals,
 	filterStudySchedule,
+	refuseStudyOption,
 	validateStudyInputs,
 	parseStudyAssessment,
 	parseStudyLabelSheet,
@@ -48,8 +50,12 @@ import {
 	isArray,
 	isJSONValue,
 	isString,
+	lazyOption,
 	parseJSON,
+	requiredOption,
+	resolveOptions,
 } from '@orkestrel/contract'
+import { isStreamTarget } from '@orkestrel/console/server'
 import { randomUUID } from 'node:crypto'
 import { constants, writeSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
@@ -123,7 +129,7 @@ import { StudyProgressPresenter } from './StudyProgressPresenter.js'
  * )
  * ```
  */
-export class StudyCommand {
+export class StudyCommand implements StudyCommandInterface {
 	readonly #root: string
 	readonly #entry: string
 	readonly #stdout: StreamTargetInterface
@@ -134,24 +140,35 @@ export class StudyCommand {
 	 * @param options - The repository root, built trusted application entry, and optional output targets
 	 */
 	constructor(options: StudyCommandOptions) {
-		this.#root = resolve(options.root)
-		this.#entry = resolve(this.#root, options.entry)
-		this.#stdout = options.stdout ?? process.stdout
-		this.#stderr = options.stderr ?? process.stderr
+		const resolved = resolveOptions(
+			options,
+			{
+				root: requiredOption(isString, { limit: 'a string path' }),
+				entry: requiredOption(isString, { limit: 'a string path' }),
+				stdout: lazyOption(isStreamTarget, () => process.stdout, {
+					limit: 'a writable stream target',
+				}),
+				stderr: lazyOption(isStreamTarget, () => process.stderr, {
+					limit: 'a writable stream target',
+				}),
+			},
+			{ door: 'StudyCommand', refuse: refuseStudyOption },
+		)
+		this.#root = resolve(resolved.root)
+		this.#entry = resolve(this.#root, resolved.entry)
+		this.#stdout = resolved.stdout
+		this.#stderr = resolved.stderr
 	}
 
 	/**
 	 * Parses command tokens once and executes their independent operation.
-	 * @param arguments_ - The exact command tokens
+	 * @param input - The exact command tokens
 	 * @param signal - The caller's execution cancellation
 	 * @returns Truthful operation metadata or a verified whole-horizon report; undefined when progress streamed directly to `stdout`
 	 * @throws StudyError - Thrown when arguments, declarations, identities, or custody fail
 	 */
-	async execute(
-		arguments_: readonly string[],
-		signal: AbortSignal,
-	): Promise<JSONValue | undefined> {
-		const request = parseStudyArguments(arguments_)
+	async execute(input: readonly string[], signal: AbortSignal): Promise<JSONValue | undefined> {
+		const request = parseStudyArguments(input)
 		signal.throwIfAborted()
 		if (request.command === 'check') {
 			const continuation =

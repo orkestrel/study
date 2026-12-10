@@ -20,9 +20,11 @@ describe('StudyLaunchChild', () => {
 	it('captures the stdout of a child that closes and reports its exit code', async () => {
 		const result = await new StudyLaunchChild(
 			spawnStudyScript("process.stdout.write('captured'); process.exit(4)"),
-			10000,
-			{ stdout: false, stderr: true },
-			new AbortController().signal,
+			{
+				duration: 10000,
+				forward: { stdout: false, stderr: true },
+				signal: new AbortController().signal,
+			},
 		).execute()
 		expect(result).toEqual({ code: 4, stdout: 'captured', stderr: '' })
 	})
@@ -32,9 +34,7 @@ describe('StudyLaunchChild', () => {
 		controller.abort()
 		const result = await new StudyLaunchChild(
 			spawnStudyScript('setTimeout(() => undefined, 20000)'),
-			10000,
-			{ stdout: false, stderr: true },
-			controller.signal,
+			{ duration: 10000, forward: { stdout: false, stderr: true }, signal: controller.signal },
 		).execute()
 		expect(result.code).toBe(130)
 	})
@@ -42,12 +42,11 @@ describe('StudyLaunchChild', () => {
 	it('terminates a running child and reports 130 when the signal aborts mid-launch', async () => {
 		const controller = new AbortController()
 		const child = spawnStudyScript('setTimeout(() => undefined, 20000)')
-		const launch = new StudyLaunchChild(
-			child,
-			10000,
-			{ stdout: false, stderr: true },
-			controller.signal,
-		).execute()
+		const launch = new StudyLaunchChild(child, {
+			duration: 10000,
+			forward: { stdout: false, stderr: true },
+			signal: controller.signal,
+		}).execute()
 		controller.abort()
 		// The child must exit on the interruption, well before its own 10 s deadline could end it.
 		await waitForCondition(
@@ -67,12 +66,11 @@ describe('StudyLaunchChild', () => {
 			spawnStudyScript('setTimeout(() => undefined, 20000)'),
 		]
 		const launches = children.map((child) =>
-			new StudyLaunchChild(
-				child,
-				10000,
-				{ stdout: false, stderr: true },
-				controller.signal,
-			).execute(),
+			new StudyLaunchChild(child, {
+				duration: 10000,
+				forward: { stdout: false, stderr: true },
+				signal: controller.signal,
+			}).execute(),
 		)
 		controller.abort()
 		// Every child must exit on the shared interruption, well before its own 10 s deadline could end it.
@@ -86,17 +84,18 @@ describe('StudyLaunchChild', () => {
 
 	it('keeps a late child error from changing a settled launch or throwing beside a pending one', async () => {
 		const first = spawnStudyScript("process.stdout.write('one')")
-		const settled = await new StudyLaunchChild(
-			first,
-			10000,
-			{ stdout: false, stderr: true },
-			new AbortController().signal,
-		).execute()
+		const settled = await new StudyLaunchChild(first, {
+			duration: 10000,
+			forward: { stdout: false, stderr: true },
+			signal: new AbortController().signal,
+		}).execute()
 		const second = new StudyLaunchChild(
 			spawnStudyScript('setTimeout(() => process.exit(5), 300)'),
-			10000,
-			{ stdout: false, stderr: true },
-			new AbortController().signal,
+			{
+				duration: 10000,
+				forward: { stdout: false, stderr: true },
+				signal: new AbortController().signal,
+			},
 		).execute()
 		expect(() => first.emit('error', new Error('late'))).not.toThrow()
 		expect(settled).toEqual({ code: 0, stdout: 'one', stderr: '' })
@@ -112,12 +111,11 @@ describe('StudyLaunchChild', () => {
 				windowsHide: true,
 			})
 			const controller = new AbortController()
-			const launch = new StudyLaunchChild(
-				child,
-				20000,
-				{ stdout: false, stderr: false },
-				controller.signal,
-			).execute()
+			const launch = new StudyLaunchChild(child, {
+				duration: 20000,
+				forward: { stdout: false, stderr: false },
+				signal: controller.signal,
+			}).execute()
 			const exited = waitForEvent(
 				(listener: () => void) => {
 					child.once('exit', listener)
@@ -146,12 +144,11 @@ describe('StudyLaunchChild', () => {
 	}, 20000)
 
 	it('refuses to supervise the same child twice', async () => {
-		const child = new StudyLaunchChild(
-			spawnStudyScript('process.exit(0)'),
-			10000,
-			{ stdout: false, stderr: true },
-			new AbortController().signal,
-		)
+		const child = new StudyLaunchChild(spawnStudyScript('process.exit(0)'), {
+			duration: 10000,
+			forward: { stdout: false, stderr: true },
+			signal: new AbortController().signal,
+		})
 		const launch = child.execute()
 		expect(() => child.execute()).toThrow('Study launch can execute only once')
 		expect((await launch).code).toBe(0)
@@ -163,17 +160,19 @@ describe('StudyLaunchChild', () => {
 			spawnStudyScript(
 				`process.stderr.write('head-'.repeat(20000)); process.stderr.write('tail-marker'); process.stdout.write('ok')`,
 			),
-			10000,
 			{
-				stdout: false,
-				stderr: {
-					write: (text) => {
-						chunks.push(text)
-						return true
+				duration: 10000,
+				forward: {
+					stdout: false,
+					stderr: {
+						write: (text) => {
+							chunks.push(text)
+							return true
+						},
 					},
 				},
+				signal: new AbortController().signal,
 			},
-			new AbortController().signal,
 		).execute()
 		expect(largeStderr.code).toBe(0)
 		expect(largeStderr.stdout).toBe('ok')
@@ -186,17 +185,19 @@ describe('StudyLaunchChild', () => {
 			spawnStudyScript(
 				`process.stderr.write('A'.repeat(${String(STUDY_LAUNCH_TAIL + 500)})); process.stderr.write('END'); process.exit(2)`,
 			),
-			10000,
 			{
-				stdout: false,
-				stderr: {
-					write: (text) => {
-						failedChunks.push(text)
-						return true
+				duration: 10000,
+				forward: {
+					stdout: false,
+					stderr: {
+						write: (text) => {
+							failedChunks.push(text)
+							return true
+						},
 					},
 				},
+				signal: new AbortController().signal,
 			},
-			new AbortController().signal,
 		).execute()
 		expect(failed.code).toBe(2)
 		expect(Buffer.byteLength(failed.stderr, 'utf8')).toBe(STUDY_LAUNCH_TAIL)
@@ -205,9 +206,11 @@ describe('StudyLaunchChild', () => {
 
 		const overflow = new StudyLaunchChild(
 			spawnStudyScript(`process.stdout.write(Buffer.alloc(${String(STUDY_LAUNCH_BYTES + 1)}))`),
-			10000,
-			{ stdout: false, stderr: false },
-			new AbortController().signal,
+			{
+				duration: 10000,
+				forward: { stdout: false, stderr: false },
+				signal: new AbortController().signal,
+			},
 		).execute()
 		await expect(overflow).rejects.toThrow('Study command output exceeds the 16 MiB host allowance')
 	}, 20000)

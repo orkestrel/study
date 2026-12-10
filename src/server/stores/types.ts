@@ -1,6 +1,8 @@
 import type {
 	StudyAncestor,
+	StudyAssessment,
 	StudyAttempt,
+	StudyJudgment,
 	StudyKeyedSource,
 	StudyManifest,
 	StudyProduct,
@@ -342,6 +344,24 @@ export interface StudyAssessmentStoreOptions {
 	readonly rubric: Uint8Array
 	readonly labels?: Uint8Array
 	readonly packet?: StudyPacketBundle
+}
+
+/** Retains immutable deterministic grading versions independently of execution bytes. */
+export interface StudyAssessmentStoreInterface {
+	/** Translates the imported labels through the verified execution's sealed semantic horizon.
+	 * @returns The labels' judgments under scheduled trial and criterion identities; empty without imported labels.
+	 */
+	translate(): readonly StudyJudgment[]
+	/** Retains a deterministic grading version or verifies identical existing bytes.
+	 * @param assessment - The complete evidence-backed judgments and artifact bindings.
+	 * @returns The exact grading-byte SHA-256 identity.
+	 */
+	write(assessment: StudyAssessment): Promise<string>
+	/** Reads an immutable grading version and verifies every bound artifact byte.
+	 * @param id - The grading-byte SHA-256 identity.
+	 * @returns The verified assessment, or undefined when the version does not exist.
+	 */
+	read(id: string): Promise<StudyAssessment | undefined>
 }
 
 /** Holds exact neutral public packet bytes and the private legend bytes, retained as `<packet>.mapping.json`. */

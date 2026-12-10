@@ -1,5 +1,6 @@
 import type { StudyAssessment, StudyJudgment, StudyLabelSheet, StudyRubric } from '@src/core'
 import type {
+	StudyAssessmentStoreInterface,
 	StudyAssessmentStoreOptions,
 	StudyPacketBundle,
 	StudyPacketLink,
@@ -41,7 +42,7 @@ import {
  * await versions.read(id) // the retained assessment
  * ```
  */
-export class StudyAssessmentStore {
+export class StudyAssessmentStore implements StudyAssessmentStoreInterface {
 	readonly #result: StudySealedResult
 	readonly #grades: string
 	readonly #rubric: StudyRubric

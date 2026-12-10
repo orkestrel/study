@@ -6,6 +6,7 @@ import type {
 	StudyProgressTarget,
 } from '../adapters/types.js'
 import type { ArtifactInventory } from '../artifacts/types.js'
+import type { StudyTaskWorkerInterface } from './types.js'
 import {
 	isStudyError,
 	StudyError,
@@ -56,7 +57,7 @@ import {
  * await new StudyTaskWorker().execute()
  * ```
  */
-export class StudyTaskWorker {
+export class StudyTaskWorker implements StudyTaskWorkerInterface {
 	/** Processes exactly one inherited request and returns a bounded response. */
 	async execute(): Promise<void> {
 		if (process.send === undefined || !process.connected)

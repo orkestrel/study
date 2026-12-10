@@ -536,7 +536,9 @@ describe('StudyAgentScript', () => {
 
 	it('requires an explicit nonnegative safe integer byte bound', () => {
 		for (const bytes of [-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])
-			expect(() => new StudyAgentScript({ bytes, model: STUDY_SCRIPT_MODEL })).toThrow('byte bound')
+			expect(() => new StudyAgentScript({ bytes, model: STUDY_SCRIPT_MODEL })).toThrow(
+				'nonnegative safe integer',
+			)
 		expect(new StudyAgentScript({ bytes: 0, model: STUDY_SCRIPT_MODEL }).name).toBe(
 			'scripted-study',
 		)
@@ -545,7 +547,7 @@ describe('StudyAgentScript', () => {
 	it('refuses an empty model and reports the model it serves', () => {
 		expect(captureError(() => new StudyAgentScript({ bytes: 0, model: '' }))).toMatchObject({
 			code: 'CONFIG',
-			message: 'Scripted model must be a non-empty string',
+			message: expect.stringContaining('model'),
 		})
 		expect(new StudyAgentScript({ bytes: 0, model: STUDY_SCRIPT_MODEL }).model).toBe(
 			STUDY_SCRIPT_MODEL,

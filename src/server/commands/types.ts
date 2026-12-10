@@ -14,12 +14,15 @@ import type {
 	StudyRange,
 	StudySeed,
 	StudySelection,
+	StudySeriesEvent,
 	StudyTrial,
 } from '@src/core'
 import type { JSONValue } from '@orkestrel/contract'
 import type { StreamTargetInterface } from '@orkestrel/console/server'
-import type { StudyArtifactLoader } from '../processes/StudyArtifactLoader.js'
-import type { StudyAssessmentStore } from '../stores/StudyAssessmentStore.js'
+import type { OllamaDaemonIdentity, OllamaDaemonInterface } from '@orkestrel/ollama/server'
+import type { StudyAgentTraceMilestone } from '../agents/types.js'
+import type { StudyArtifactLoaderInterface } from '../processes/types.js'
+import type { StudyAssessmentStoreInterface } from '../stores/types.js'
 import type { StudyPacketBundle, StudySealedResult } from '../stores/types.js'
 import type { StudyExchangeDestination } from '../stores/types.js'
 import type { ArtifactClosure } from '../artifacts/types.js'
@@ -376,7 +379,7 @@ export interface StudyPreparation {
 	readonly rubric: StudyRubric
 	readonly profile: StudyProfile
 	readonly identity: StudyIdentity
-	readonly artifacts: StudyArtifactLoader
+	readonly artifacts: StudyArtifactLoaderInterface
 	readonly source: string
 	/** Carries the verified closure publication when preparation uses relocated inputs. */
 	readonly closure?: StudyClosure
@@ -390,5 +393,77 @@ export interface StudyAssessmentContext {
 	readonly packet: StudyPacketBundle | undefined
 	readonly labels: Uint8Array | undefined
 	/** Holds the store that read the grading, which an import's labels and next version go through. */
-	readonly store: StudyAssessmentStore
+	readonly store: StudyAssessmentStoreInterface
+}
+
+/** Executes validated study operations with execution and grading custody kept independent. */
+export interface StudyCommandInterface {
+	/** Parses command tokens once and executes their independent operation.
+	 * @param input - The exact command tokens.
+	 * @param signal - The caller's execution cancellation.
+	 * @returns Truthful operation metadata or a verified whole-horizon report; undefined when progress streamed directly to `stdout`.
+	 */
+	execute(input: readonly string[], signal: AbortSignal): Promise<JSONValue | undefined>
+}
+
+/** Owns the declared daemon and its serial trial preparation through permanent cleanup. */
+export interface StudyDaemonSessionInterface {
+	/** Starts the daemon and returns its verified execution provenance.
+	 * @returns The executable and its digest, endpoint, owned pid, reported version, and model receipt.
+	 */
+	start(): Promise<OllamaDaemonIdentity>
+	/** Unloads the declared population before opening one trial worker.
+	 * @param trial - The scheduled trial.
+	 * @param signal - The trial's cancellation.
+	 * @param destination - The optional reserved recording destination.
+	 * @returns The unchanged destination with its verified maintenance prefix when recording.
+	 */
+	prepare(
+		trial: StudyTrial,
+		signal: AbortSignal,
+		destination?: StudyExchangeDestination,
+	): Promise<StudyExchangeDestination | undefined>
+	/** Stops and joins the owned tree and refuses an unconfirmed cleanup; repeated calls share one outcome.
+	 * @returns Completion after daemon and emitter teardown.
+	 */
+	stop(): Promise<void>
+}
+
+/** Records one trial's daemon maintenance before handing its verified prefix to a worker. */
+export interface StudyDaemonTrialInterface {
+	/** Unloads declared models, drains the journal, and returns its exact retained identity.
+	 * @param daemon - The verified execution-owned daemon.
+	 * @returns The original destination with its closed maintenance prefix identity.
+	 */
+	execute(daemon: OllamaDaemonInterface): Promise<StudyExchangeDestination>
+	/** Retains each request before sending and preserves the sender's native response chunks.
+	 * @param input - The daemon's exact HTTP input.
+	 * @param init - The daemon's method, body, redirect policy, and cancellation.
+	 * @returns An unread response carrying the same body bytes for daemon validation.
+	 */
+	fetch(input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response>
+}
+
+/** Watches a live study result's trial evidence and terminal records until `seal.json` arrives. */
+export interface StudyProgressFollowInterface {
+	/** Watches trials and `seal.json`, emitting advances until `seal.json` arrives or `signal` aborts.
+	 * @returns Nothing after `seal.json` is observed and emitted.
+	 */
+	execute(): Promise<void>
+}
+
+/** Narrates live study execution milestones to `stderr` and optionally writes NDJSON milestones to an external trace stream. */
+export interface StudyProgressPresenterInterface {
+	/** Arms the unrefed periodic heartbeat timer until `done` or `close`. */
+	start(): void
+	/** Narrates one series lifecycle, exchange, or budget milestone.
+	 * @param event - Pure core execution milestone without prompt or response text.
+	 */
+	series(event: StudySeriesEvent): void
+	/** Narrates one lightweight intra-goal trace milestone received from a worker over IPC.
+	 * @param milestone - Bounded trace milestone without prompt or response text.
+	 */
+	trace(milestone: StudyAgentTraceMilestone): void
+	/** Clears the heartbeat timer and terminates any active inline TTY line. */
+	close(): void
 }

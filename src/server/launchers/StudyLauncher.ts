@@ -1,4 +1,4 @@
-import type { StudyLaunchResult } from './types.js'
+import type { StudyLauncherInterface, StudyLaunchResult } from './types.js'
 import type { StudyCommandOptions } from '../commands/types.js'
 import { StudyError } from '@src/core'
 import { spawn } from 'node:child_process'
@@ -19,7 +19,7 @@ import { StudyLaunchChild } from './StudyLaunchChild.js'
  * const code = await launcher.execute(['check', 'assessment', '--profile', 'local']) // 0 when valid
  * ```
  */
-export class StudyLauncher {
+export class StudyLauncher implements StudyLauncherInterface {
 	readonly #root: string
 	readonly #entry: string
 	readonly #interruption = new AbortController()
@@ -35,16 +35,16 @@ export class StudyLauncher {
 	}
 
 	/** Checks and supervises the requested command under its finite native allowance.
-	 * @param arguments_ - Public command tokens.
+	 * @param input - Public command tokens.
 	 * @returns The exact operational or supervisor exit code.
 	 * @remarks
 	 * Detaching each command child is platform-defined: a detached child gets its own process group on
 	 * POSIX only, so the child is detached there alone; a Windows child stays attached and is
 	 * terminated by its process tree.
 	 */
-	async execute(arguments_: readonly string[]): Promise<number> {
+	async execute(input: readonly string[]): Promise<number> {
 		const entry = this.#entry
-		const request = parseStudyArguments(arguments_)
+		const request = parseStudyArguments(input)
 		process.on('SIGINT', this.#signal)
 		process.on('SIGTERM', this.#signal)
 		try {
@@ -54,7 +54,7 @@ export class StudyLauncher {
 					request.command === 'progress' && request.follow
 						? STUDY_COMMAND_DURATION
 						: STUDY_LAUNCH_DURATION
-				return (await this.#launch(entry, arguments_, duration, true)).code
+				return (await this.#launch(entry, input, duration, true)).code
 			}
 			const selectors = buildStudySelectors(request)
 			const check = [
@@ -127,13 +127,13 @@ export class StudyLauncher {
 	// Spawns one command child; its own entity supervises the deadline, output allowance and interruption. Detaching is platform-defined: a detached child gets its own process group on POSIX only, and a Windows child is terminated by its process tree.
 	#launch(
 		entry: string,
-		arguments_: readonly string[],
+		input: readonly string[],
 		duration: number,
 		forward: boolean,
 	): Promise<StudyLaunchResult> {
 		const child = spawn(
 			process.execPath,
-			[...process.execArgv, entry, STUDY_COMMAND_OPERATION, ...arguments_],
+			[...process.execArgv, entry, STUDY_COMMAND_OPERATION, ...input],
 			{
 				cwd: this.#root,
 				shell: false,
@@ -142,11 +142,10 @@ export class StudyLauncher {
 				stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
 			},
 		)
-		return new StudyLaunchChild(
-			child,
+		return new StudyLaunchChild(child, {
 			duration,
-			{ stdout: forward, stderr: true },
-			this.#interruption.signal,
-		).execute()
+			forward: { stdout: forward, stderr: true },
+			signal: this.#interruption.signal,
+		}).execute()
 	}
 }

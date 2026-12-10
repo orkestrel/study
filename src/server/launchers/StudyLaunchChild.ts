@@ -1,6 +1,20 @@
 import type { ChildProcess } from 'node:child_process'
-import type { StudyLaunchForward, StudyLaunchResult } from './types.js'
-import { StudyError } from '@src/core'
+import type {
+	StudyLaunchChildInterface,
+	StudyLaunchChildOptions,
+	StudyLaunchForward,
+	StudyLaunchResult,
+} from './types.js'
+import { StudyError, refuseStudyOption } from '@src/core'
+import {
+	groupOption,
+	instanceOf,
+	isBoolean,
+	isFiniteNumber,
+	orOf,
+	requiredOption,
+	resolveOptions,
+} from '@orkestrel/contract'
 import { isStreamTarget } from '@orkestrel/console/server'
 import { StringDecoder } from 'node:string_decoder'
 import { drainStudyChild, terminateStudyChild } from '../processes/helpers.js'
@@ -15,12 +29,15 @@ import { decodeStudyTail } from './helpers.js'
  *
  * declare const entry: string
  * const child = spawn(process.execPath, [entry, '--version'], { stdio: ['ignore', 'pipe', 'pipe'] })
- * const forward = { stdout: false, stderr: false }
- * const result = await new StudyLaunchChild(child, 60000, forward, new AbortController().signal).execute()
+ * const result = await new StudyLaunchChild(child, {
+ * 	duration: 60000,
+ * 	forward: { stdout: false, stderr: false },
+ * 	signal: new AbortController().signal,
+ * }).execute()
  * result.code // 0 when the command succeeded
  * ```
  */
-export class StudyLaunchChild {
+export class StudyLaunchChild implements StudyLaunchChildInterface {
 	readonly #child: ChildProcess
 	readonly #duration: number
 	readonly #forward: StudyLaunchForward
@@ -37,19 +54,27 @@ export class StudyLaunchChild {
 
 	/** Binds one spawned child to its deadline, output route and the launcher's interruption.
 	 * @param child - The spawned child; `execute` subscribes before any of its events can fire.
-	 * @param duration - The deadline in milliseconds.
-	 * @param forward - Each stream forwarded to this process or target, or captured into the result.
-	 * @param signal - The launcher's interruption; an abort terminates the child and reports 130.
+	 * @param options - The deadline in milliseconds, each stream's route, and the launcher's interruption.
+	 * @throws StudyError - Thrown with code `CONFIG` when the deadline, either route, or the interruption is invalid.
 	 */
-	constructor(
-		child: ChildProcess,
-		duration: number,
-		forward: StudyLaunchForward,
-		signal: AbortSignal,
-	) {
+	constructor(child: ChildProcess, options: StudyLaunchChildOptions) {
+		const { duration, forward, signal } = resolveOptions(
+			options,
+			{
+				duration: requiredOption(isFiniteNumber, { limit: 'a finite number of milliseconds' }),
+				forward: groupOption({
+					stdout: requiredOption(isBoolean),
+					stderr: requiredOption(orOf(isBoolean, isStreamTarget), {
+						limit: 'a boolean or a writable stream target',
+					}),
+				}),
+				signal: requiredOption(instanceOf(AbortSignal), { limit: 'an AbortSignal' }),
+			},
+			{ door: 'StudyLaunchChild', refuse: refuseStudyOption },
+		)
 		this.#child = child
 		this.#duration = duration
-		this.#forward = { stdout: forward.stdout, stderr: forward.stderr }
+		this.#forward = forward
 		this.#signal = signal
 	}
 

@@ -1,10 +1,39 @@
-import type { LoadHookSync, ResolveHookSync } from 'node:module'
+import type {
+	LoadFnOutput,
+	LoadHookContext,
+	LoadHookSync,
+	ResolveFnOutput,
+	ResolveHookContext,
+	ResolveHookSync,
+} from 'node:module'
 
 /** Names Node's synchronous resolution continuation. */
 export type ArtifactResolveHandler = Parameters<ResolveHookSync>[2]
 
 /** Names Node's synchronous loading continuation. */
 export type ArtifactLoadHandler = Parameters<LoadHookSync>[2]
+
+/** Enforces captured inventory membership at every synchronous native import edge. */
+export interface ResolutionInterface {
+	/** Resolves one import edge against the captured inventory.
+	 * @param specifier - The requested specifier.
+	 * @param context - Node's resolution context.
+	 * @param next - Node's synchronous resolution continuation.
+	 * @returns The resolved URL inside the captured inventory.
+	 */
+	resolve(
+		specifier: string,
+		context: ResolveHookContext,
+		next: ArtifactResolveHandler,
+	): ResolveFnOutput
+	/** Loads one resolved URL from its captured bytes.
+	 * @param href - The resolved URL.
+	 * @param context - Node's load context.
+	 * @param next - Node's synchronous loading continuation.
+	 * @returns The captured source and its format.
+	 */
+	load(href: string, context: LoadHookContext, next: ArtifactLoadHandler): LoadFnOutput
+}
 
 /** Selects a consumer-owned executable source directory and its exact adapter entry.
  * @remarks Source JSON assets are not executable imports; explicitly selected assets retain custody only.

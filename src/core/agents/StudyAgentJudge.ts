@@ -1,5 +1,8 @@
 import type { JudgeInterface, JudgeRequest, JudgeResult } from '@orkestrel/agent'
-import type { StudyLatchInterface } from './types.js'
+import type { StudyAgentJudgeOptions, StudyLatchInterface } from './types.js'
+import { requiredOption, resolveOptions } from '@orkestrel/contract'
+import { refuseStudyOption } from '../helpers.js'
+import { isStudyLatch } from './validators.js'
 
 /**
  * Latches a real judge's failure before an enclosing runtime can treat it as absent.
@@ -7,7 +10,7 @@ import type { StudyLatchInterface } from './types.js'
  * ```ts
  * declare const judge: JudgeInterface
  * declare const latch: StudyLatchInterface
- * new StudyAgentJudge(judge, latch).model === judge.model // true
+ * new StudyAgentJudge(judge, { latch }).model === judge.model // true
  * ```
  */
 export class StudyAgentJudge implements JudgeInterface {
@@ -16,11 +19,17 @@ export class StudyAgentJudge implements JudgeInterface {
 
 	/** Binds a real public judge to the trial's failure owner.
 	 * @param judge - The admitted judge every question is delegated to.
-	 * @param latch - The owner that retains the first operational failure.
+	 * @param options - The failure owner that retains the first operational failure.
+	 * @throws StudyError - Thrown with code `CONFIG` when the failure owner is absent or lacks `check` or `fail`.
 	 */
-	constructor(judge: JudgeInterface, latch: StudyLatchInterface) {
+	constructor(judge: JudgeInterface, options: StudyAgentJudgeOptions) {
+		const resolved = resolveOptions(
+			options,
+			{ latch: requiredOption(isStudyLatch, { limit: 'a failure latch with check and fail' }) },
+			{ door: 'StudyAgentJudge', refuse: refuseStudyOption },
+		)
 		this.#judge = judge
-		this.#latch = latch
+		this.#latch = resolved.latch
 	}
 
 	/** Reports the delegate's trace label. */

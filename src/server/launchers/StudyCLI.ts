@@ -1,4 +1,5 @@
 import type { StudyCommandOptions } from '../commands/types.js'
+import type { StudyCLIInterface } from './types.js'
 import { StudyError } from '@src/core'
 import { isRecord, isString } from '@orkestrel/contract'
 import { StudyCommand } from '../commands/StudyCommand.js'
@@ -22,7 +23,7 @@ import { StudyLauncher } from './StudyLauncher.js'
  * process.exitCode = await cli.execute(process.argv.slice(2))
  * ```
  */
-export class StudyCLI {
+export class StudyCLI implements StudyCLIInterface {
 	#options: StudyCommandOptions
 	/** Owns the installed executable path and consumer working directory.
 	 * @param options - Exact runtime entry and consumer root, snapshotted at construction.
@@ -31,43 +32,43 @@ export class StudyCLI {
 		this.#options = { ...options }
 	}
 	/** Executes one route with truthful public exit semantics.
-	 * @param arguments_ - Native command arguments.
+	 * @param input - Native command arguments.
 	 * @returns The command, deadline, interruption, or invalid-input exit code.
 	 */
-	async execute(arguments_: readonly string[]): Promise<number> {
+	async execute(input: readonly string[]): Promise<number> {
 		try {
 			if (
 				[STUDY_COMMAND_OPERATION, STUDY_WORKER_OPERATION, STUDY_TASK_OPERATION].includes(
-					arguments_[0] ?? '',
+					input[0] ?? '',
 				) &&
 				(process.send === undefined || !process.connected)
 			)
 				throw new StudyError(
 					'CONFIG',
-					`Private route ${JSON.stringify(arguments_[0])} requires supervised native IPC; use study check, execute, grade, label, report, progress, or history. Use study --help for grammar.`,
+					`Private route ${JSON.stringify(input[0])} requires supervised native IPC; use study check, execute, grade, label, report, progress, or history. Use study --help for grammar.`,
 				)
-			if (arguments_[0] === STUDY_WORKER_OPERATION) {
+			if (input[0] === STUDY_WORKER_OPERATION) {
 				await new StudyWorker().execute()
 				return 0
 			}
-			if (arguments_[0] === STUDY_TASK_OPERATION) {
+			if (input[0] === STUDY_TASK_OPERATION) {
 				await new StudyTaskWorker().execute()
 				return 0
 			}
-			if (arguments_[0] !== STUDY_COMMAND_OPERATION) {
-				if (arguments_.includes('--help')) {
+			if (input[0] !== STUDY_COMMAND_OPERATION) {
+				if (input.includes('--help')) {
 					process.stdout.write(STUDY_COMMAND_HELP)
 					return 0
 				}
-				if (arguments_.length === 1 && arguments_[0] === '--version') {
+				if (input.length === 1 && input[0] === '--version') {
 					process.stdout.write(`${readStudyVersion(this.#options.entry)}\n`)
 					return 0
 				}
-				if (arguments_.length === 0) {
+				if (input.length === 0) {
 					process.stderr.write(STUDY_COMMAND_HELP)
 					return 64
 				}
-				return await new StudyLauncher(this.#options).execute(arguments_)
+				return await new StudyLauncher(this.#options).execute(input)
 			}
 			const controller = new AbortController()
 			const listener = controller.abort.bind(controller)
@@ -75,7 +76,7 @@ export class StudyCLI {
 			process.once('SIGTERM', listener)
 			try {
 				const result = await new StudyCommand(this.#options).execute(
-					arguments_.slice(1),
+					input.slice(1),
 					controller.signal,
 				)
 				if (result !== undefined) process.stdout.write(`${JSON.stringify(result)}\n`)

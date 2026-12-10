@@ -16,7 +16,7 @@ import type {
 	StudyWager,
 	StudyWagerOptions,
 } from './types.js'
-import type { JSONValue } from '@orkestrel/contract'
+import type { JSONValue, OptionFault } from '@orkestrel/contract'
 import {
 	attempt,
 	holds,
@@ -28,6 +28,7 @@ import {
 	isObject,
 	isRecord,
 	isString,
+	optionFaultToError,
 } from '@orkestrel/contract'
 import { STUDY_WAGER_ALPHA, STUDY_WAGER_RATE } from './constants.js'
 import { StudyError } from './errors.js'
@@ -41,6 +42,22 @@ import {
 	isStudyWager,
 	isStudyWagerOptions,
 } from './validators.js'
+
+/**
+ * Maps one refused constructor option to the study `CONFIG` error.
+ * @remarks
+ * Pass it as the `refuse` handler of `resolveOptions` so every option bag refuses with a
+ * `StudyError` whose message names the failing option path and its limit.
+ * @param fault - The option fault the resolver reports
+ * @returns A `StudyError` with code `CONFIG` carrying the fault's description
+ * @example
+ * ```ts
+ * refuseStudyOption({ reason: 'missing', path: ['latch'], key: 'latch' }).code // 'CONFIG'
+ * ```
+ */
+export function refuseStudyOption(fault: OptionFault): StudyError {
+	return new StudyError('CONFIG', optionFaultToError(fault).message)
+}
 
 /**
  * Copies the own entries of a record that hold a value, in their original order.

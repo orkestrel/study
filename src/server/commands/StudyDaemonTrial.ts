@@ -1,5 +1,5 @@
 import type { OllamaDaemonInterface } from '@orkestrel/ollama/server'
-import type { StudyDaemonTrialOptions } from './types.js'
+import type { StudyDaemonTrialInterface, StudyDaemonTrialOptions } from './types.js'
 import type {
 	StudyExchangeDestination,
 	StudyExchangeIdentity,
@@ -20,7 +20,7 @@ import { hashStudyBytes } from '../helpers.js'
  * await trial.execute(daemon)
  * ```
  */
-export class StudyDaemonTrial {
+export class StudyDaemonTrial implements StudyDaemonTrialInterface {
 	readonly #options: StudyDaemonTrialOptions
 	readonly #replies = new Map<StudyExchangeIdentity, StudyExchangeReply>()
 	#sink: StudyExchangeSinkInterface | undefined

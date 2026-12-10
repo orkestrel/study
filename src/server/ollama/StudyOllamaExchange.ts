@@ -4,10 +4,10 @@ import type { TimeoutInterface } from '@orkestrel/timeout'
 import type {
 	StudyOllamaActivity,
 	StudyOllamaDecoderInterface,
+	StudyOllamaExchangeInterface,
 	StudyOllamaExchangeOptions,
 	StudyOllamaRequest,
 	StudyOllamaTerminal,
-	StudyOllamaWire,
 } from './types.js'
 import type { StudyExchangeIdentity, StudyExchangeReply } from '../stores/types.js'
 import { StudyError } from '@src/core'
@@ -24,24 +24,24 @@ import { buildStudyOllamaBytes } from './helpers.js'
  * exchange.settle()
  * ```
  */
-export class StudyOllamaExchange implements StudyOllamaWire {
-	readonly deadline: TimeoutInterface | undefined
-	readonly slot: symbol
-	readonly identity: StudyExchangeIdentity | undefined
-	readonly headers: ReadonlyArray<readonly [string, string]>
-	readonly ceiling: number
-	readonly activity: StudyOllamaActivity
-	readonly request: StudyOllamaRequest
-	readonly ticket: StudyTicketInterface
-	readonly signal: AbortSignal
-	readonly reader: ReadableStreamDefaultReader<Uint8Array>
-	readonly decoder: StudyOllamaDecoderInterface
-	readonly status: number
-	readonly started: number
-	readonly id: number
-	readonly sent: number
-	readonly dispatch: StudyAgentDispatch | undefined
-	readonly served: boolean
+export class StudyOllamaExchange implements StudyOllamaExchangeInterface {
+	readonly #deadline: TimeoutInterface | undefined
+	readonly #slot: symbol
+	readonly #identity: StudyExchangeIdentity | undefined
+	readonly #headers: ReadonlyArray<readonly [string, string]>
+	readonly #ceiling: number
+	readonly #activity: StudyOllamaActivity
+	readonly #request: StudyOllamaRequest
+	readonly #ticket: StudyTicketInterface
+	readonly #signal: AbortSignal
+	readonly #reader: ReadableStreamDefaultReader<Uint8Array>
+	readonly #decoder: StudyOllamaDecoderInterface
+	readonly #status: number
+	readonly #started: number
+	readonly #id: number
+	readonly #sent: number
+	readonly #dispatch: StudyAgentDispatch | undefined
+	readonly #served: boolean
 	#bytes: number
 	#text = ''
 	#terminal: StudyOllamaTerminal | undefined
@@ -52,27 +52,112 @@ export class StudyOllamaExchange implements StudyOllamaWire {
 	readonly #abort = new AbortController()
 
 	/** Binds the facts of one dispatched request and its open response.
-	 * @param wire - The request, accounting boundary, reader and identities; its byte count starts the tally.
+	 * @param options - The request, accounting boundary, reader and identities; its byte count starts the tally.
 	 */
-	constructor(wire: StudyOllamaExchangeOptions) {
-		this.deadline = wire.deadline
-		this.slot = wire.slot
-		this.identity = wire.identity
-		this.headers = wire.headers
-		this.ceiling = wire.ceiling
-		this.activity = wire.activity
-		this.request = wire.request
-		this.ticket = wire.ticket
-		this.signal = wire.signal
-		this.reader = wire.reader
-		this.decoder = wire.decoder
-		this.status = wire.status
-		this.started = wire.started
-		this.id = wire.id
-		this.sent = wire.sent
-		this.dispatch = wire.dispatch
-		this.served = wire.served
-		this.#bytes = wire.bytes
+	constructor(options: StudyOllamaExchangeOptions) {
+		this.#deadline = options.deadline
+		this.#slot = options.slot
+		this.#identity = options.identity
+		this.#headers = options.headers
+		this.#ceiling = options.ceiling
+		this.#activity = options.activity
+		this.#request = options.request
+		this.#ticket = options.ticket
+		this.#signal = options.signal
+		this.#reader = options.reader
+		this.#decoder = options.decoder
+		this.#status = options.status
+		this.#started = options.started
+		this.#id = options.id
+		this.#sent = options.sent
+		this.#dispatch = options.dispatch
+		this.#served = options.served
+		this.#bytes = options.bytes
+	}
+
+	/** Holds the recording deadline armed immediately before send, released at settlement. */
+	get deadline(): TimeoutInterface | undefined {
+		return this.#deadline
+	}
+
+	/** Holds the admission registry key until this exchange settles. */
+	get slot(): symbol {
+		return this.#slot
+	}
+
+	/** Holds the sidecar identity when recording is declared. */
+	get identity(): StudyExchangeIdentity | undefined {
+		return this.#identity
+	}
+
+	/** Holds bounded reply headers in native iteration order. */
+	get headers(): ReadonlyArray<readonly [string, string]> {
+		return this.#headers
+	}
+
+	/** Holds the combined request and response byte ceiling admitted for this exchange. */
+	get ceiling(): number {
+		return this.#ceiling
+	}
+
+	/** Holds the goal's accounting boundary the request was dispatched under. */
+	get activity(): StudyOllamaActivity {
+		return this.#activity
+	}
+
+	/** Holds the dispatched request's validated facts. */
+	get request(): StudyOllamaRequest {
+		return this.#request
+	}
+
+	/** Holds the admission ticket the request holds until settlement. */
+	get ticket(): StudyTicketInterface {
+		return this.#ticket
+	}
+
+	/** Holds the signal that cancels the native response. */
+	get signal(): AbortSignal {
+		return this.#signal
+	}
+
+	/** Holds the native response reader. */
+	get reader(): ReadableStreamDefaultReader<Uint8Array> {
+		return this.#reader
+	}
+
+	/** Holds the strict decoder the response text passes through. */
+	get decoder(): StudyOllamaDecoderInterface {
+		return this.#decoder
+	}
+
+	/** Holds the HTTP status the daemon answered with. */
+	get status(): number {
+		return this.#status
+	}
+
+	/** Holds the monotonic millisecond reading taken when the exchange started. */
+	get started(): number {
+		return this.#started
+	}
+
+	/** Holds the trial-local request id. */
+	get id(): number {
+		return this.#id
+	}
+
+	/** Holds the monotonic millisecond reading taken immediately before native fetch. */
+	get sent(): number {
+		return this.#sent
+	}
+
+	/** Holds the canonical dispatch this wire request was made for, when the caller measured one. */
+	get dispatch(): StudyAgentDispatch | undefined {
+		return this.#dispatch
+	}
+
+	/** Reports whether a keyed replay served the response from a recording. */
+	get served(): boolean {
+		return this.#served
 	}
 
 	/** Holds the encoded request bytes plus every response byte counted so far. */

@@ -32,11 +32,14 @@ describe('StudyTaskWorker', () => {
 
 	it('answers a malformed request with a CONFIG refusal before resolving its runtime', async () => {
 		const entry = await compiled.promise
-		const child = new StudyTaskChild(
-			{ root: runtime.path, entry, adapter, roots: [] },
-			20000,
-			new AbortController().signal,
-		)
+		const child = new StudyTaskChild({
+			root: runtime.path,
+			entry,
+			adapter,
+			roots: [],
+			duration: 20000,
+			signal: new AbortController().signal,
+		})
 		await expect(
 			child.execute({ operation: 'progress', entry, adapter, roots: 'none', input: {} }),
 		).rejects.toMatchObject({ code: 'CONFIG', message: 'Adapter request is malformed' })
@@ -44,11 +47,14 @@ describe('StudyTaskWorker', () => {
 
 	it('refuses a malformed closure selection before any adapter module evaluates', async () => {
 		const entry = await compiled.promise
-		const child = new StudyTaskChild(
-			{ root: runtime.path, entry, adapter, roots: [] },
-			20000,
-			new AbortController().signal,
-		)
+		const child = new StudyTaskChild({
+			root: runtime.path,
+			entry,
+			adapter,
+			roots: [],
+			duration: 20000,
+			signal: new AbortController().signal,
+		})
 		await expect(
 			child.execute({
 				operation: 'progress',
@@ -65,11 +71,14 @@ describe('StudyTaskWorker', () => {
 		const entry = await compiled.promise
 		const result = await retainStudyFixture(join(runtime.path, 'relative-result'))
 		for (const directory of [7, relative(process.cwd(), result.directory)]) {
-			const child = new StudyTaskChild(
-				{ root: runtime.path, entry, adapter, roots: [] },
-				20000,
-				new AbortController().signal,
-			)
+			const child = new StudyTaskChild({
+				root: runtime.path,
+				entry,
+				adapter,
+				roots: [],
+				duration: 20000,
+				signal: new AbortController().signal,
+			})
 			await expect(
 				child.execute({
 					operation: 'grade',
@@ -92,11 +101,14 @@ describe('StudyTaskWorker', () => {
 		const entry = await compiled.promise
 		const result = await retainStudyFixture(join(runtime.path, 'foreign-result'))
 		await expect(
-			new StudyTaskChild(
-				{ root: runtime.path, entry, adapter, roots: [] },
-				20000,
-				new AbortController().signal,
-			).execute({
+			new StudyTaskChild({
+				root: runtime.path,
+				entry,
+				adapter,
+				roots: [],
+				duration: 20000,
+				signal: new AbortController().signal,
+			}).execute({
 				operation: 'grade',
 				entry,
 				adapter,
@@ -116,7 +128,13 @@ describe('StudyTaskWorker', () => {
 		const entry = await compiled.promise
 		const { adapter: marked, marker } = writeStudyMarkerAdapter(runtime, 'marked')
 		const { manifest, roots } = buildStudyBundleFixture(runtime, entry, marked)
-		const options = { root: runtime.path, entry, adapter: marked, roots }
+		const options = {
+			root: runtime.path,
+			entry,
+			adapter: marked,
+			roots,
+			duration: 20000,
+		}
 		const result = await retainStudyFixture(join(runtime.path, 'marked-result'), manifest)
 		const trial = requireValue(result.manifest.schedule[0])
 		const path = join(result.directory, 'execution', 'trials', trial.id, 'evidence.jsonl')
@@ -140,7 +158,7 @@ describe('StudyTaskWorker', () => {
 			`${original.toString('utf8')}{"event":"saved","goal":"write","value":"x"}\n`,
 		)
 		await expect(
-			new StudyTaskChild(options, 20000, new AbortController().signal).execute(request),
+			new StudyTaskChild({ ...options, signal: new AbortController().signal }).execute(request),
 		).rejects.toMatchObject({
 			code: 'CUSTODY',
 			message: 'Evidence changed after execution verification',
@@ -148,29 +166,35 @@ describe('StudyTaskWorker', () => {
 		expect(existsSync(marker)).toBe(false)
 		writeFileSync(path, original)
 		await expect(
-			new StudyTaskChild(options, 20000, new AbortController().signal).execute(request),
+			new StudyTaskChild({ ...options, signal: new AbortController().signal }).execute(request),
 		).resolves.toEqual({ instrument: expect.stringMatching(/^[a-f0-9]{64}$/), value: [] })
 		expect(existsSync(marker)).toBe(true)
 	}, 60000)
 
 	it('validates declarations and projects progress through the adapter under one instrument identity', async () => {
 		const entry = await compiled.promise
-		const validated = await new StudyTaskChild(
-			{ root: runtime.path, entry, adapter, roots: [] },
-			20000,
-			new AbortController().signal,
-		).execute({
+		const validated = await new StudyTaskChild({
+			root: runtime.path,
+			entry,
+			adapter,
+			roots: [],
+			duration: 20000,
+			signal: new AbortController().signal,
+		}).execute({
 			operation: 'validate',
 			entry,
 			adapter,
 			roots: [],
 			input: valueToWire(buildStudyTaskRequest().input),
 		})
-		const projected = await new StudyTaskChild(
-			{ root: runtime.path, entry, adapter, roots: [] },
-			20000,
-			new AbortController().signal,
-		).execute({
+		const projected = await new StudyTaskChild({
+			root: runtime.path,
+			entry,
+			adapter,
+			roots: [],
+			duration: 20000,
+			signal: new AbortController().signal,
+		}).execute({
 			operation: 'progress',
 			entry,
 			adapter,
@@ -187,11 +211,14 @@ describe('StudyTaskWorker', () => {
 	it('refuses an invalid progress target and an unknown operation as CONFIG', async () => {
 		const entry = await compiled.promise
 		await expect(
-			new StudyTaskChild(
-				{ root: runtime.path, entry, adapter, roots: [] },
-				20000,
-				new AbortController().signal,
-			).execute({
+			new StudyTaskChild({
+				root: runtime.path,
+				entry,
+				adapter,
+				roots: [],
+				duration: 20000,
+				signal: new AbortController().signal,
+			}).execute({
 				operation: 'progress',
 				entry,
 				adapter,
@@ -200,11 +227,14 @@ describe('StudyTaskWorker', () => {
 			}),
 		).rejects.toMatchObject({ code: 'CONFIG', message: 'Adapter progress input is invalid' })
 		await expect(
-			new StudyTaskChild(
-				{ root: runtime.path, entry, adapter, roots: [] },
-				20000,
-				new AbortController().signal,
-			).execute({ operation: 'other', entry, adapter, roots: [], input: {} }),
+			new StudyTaskChild({
+				root: runtime.path,
+				entry,
+				adapter,
+				roots: [],
+				duration: 20000,
+				signal: new AbortController().signal,
+			}).execute({ operation: 'other', entry, adapter, roots: [], input: {} }),
 		).rejects.toMatchObject({ code: 'CONFIG', message: 'Unknown adapter operation' })
 	}, 60000)
 })

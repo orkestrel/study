@@ -593,13 +593,17 @@ export function createStudyLeaseFixture(
 	const custody = createStudyStoreFixture()
 	const control = new StudyControl(signal)
 	const series = new StudyScope({ limit: manifest.bounds.series, control, label: 'Series' })
-	const lease = new StudyTrialLease(
-		trial,
-		{ manifest, driver: driver.driver, store: custody.store, signal: control.signal },
+	const lease = new StudyTrialLease(trial, {
+		limit: manifest.bounds.trial,
+		driver: driver.driver,
+		store: custody.store,
 		control,
 		series,
-		new StudyDeadline({ duration: manifest.bounds.request.duration, label: 'Custody or cleanup' }),
-	)
+		deadline: new StudyDeadline({
+			duration: manifest.bounds.request.duration,
+			label: 'Custody or cleanup',
+		}),
+	})
 	return Object.freeze({
 		lease,
 		control,

@@ -1,4 +1,4 @@
-import type { StudyAgentRuntime } from './types.js'
+import type { StudyAgentRuntime, StudyLatchInterface } from './types.js'
 import type { LedgerGauge } from '@orkestrel/agent'
 import { holds, isFiniteNumber, isFunction, isObject } from '@orkestrel/contract'
 
@@ -17,6 +17,29 @@ export function isStudyAgentGauge(value: unknown): value is LedgerGauge {
 		const { scale, overhead } = value
 		return isFiniteNumber(scale) && scale > 0 && isFiniteNumber(overhead) && overhead >= 0
 	})
+}
+
+/**
+ * Checks whether a value holds the `check` and `fail` capabilities of a failure latch.
+ * @remarks
+ * The guard reads only the two function members, so any implementation the interface admits
+ * passes. A throwing accessor returns false.
+ * @param value - The candidate latch
+ * @returns True if `check` and `fail` are both functions; false otherwise
+ * @example
+ * ```ts
+ * isStudyLatch({ check: () => undefined, fail: () => undefined }) // true
+ * ```
+ */
+export function isStudyLatch(value: unknown): value is StudyLatchInterface {
+	return holds(
+		() =>
+			isObject(value) &&
+			'check' in value &&
+			isFunction(value.check) &&
+			'fail' in value &&
+			isFunction(value.fail),
+	)
 }
 
 /**

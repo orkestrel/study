@@ -14,11 +14,11 @@ import {
 describe('StudyTaskChild', () => {
 	it('resolves the verified response of a valid adapter', async () => {
 		const scratch = createScratch()
-		const child = new StudyTaskChild(
-			buildStudyTaskOptions(writeStudyTaskAdapter(scratch, 'valid')),
-			5000,
-			new AbortController().signal,
-		)
+		const child = new StudyTaskChild({
+			...buildStudyTaskOptions(writeStudyTaskAdapter(scratch, 'valid')),
+			duration: 5000,
+			signal: new AbortController().signal,
+		})
 		try {
 			expect(
 				await new StudyDeadline({ duration: 8000, label: 'StudyTaskChild response' }).wait(
@@ -34,11 +34,11 @@ describe('StudyTaskChild', () => {
 	it('keeps a returned CONFIG or CUSTODY code and translates any other returned code to FAULT', async () => {
 		for (const { mode, code } of STUDY_TASK_REFUSALS) {
 			const scratch = createScratch()
-			const child = new StudyTaskChild(
-				buildStudyTaskOptions(writeStudyTaskAdapter(scratch, mode)),
-				5000,
-				new AbortController().signal,
-			)
+			const child = new StudyTaskChild({
+				...buildStudyTaskOptions(writeStudyTaskAdapter(scratch, mode)),
+				duration: 5000,
+				signal: new AbortController().signal,
+			})
 			try {
 				await expect(
 					new StudyDeadline({ duration: 8000, label: `StudyTaskChild ${mode} refusal` }).wait(
@@ -54,11 +54,11 @@ describe('StudyTaskChild', () => {
 
 	it('rejects a held adapter at its deadline', async () => {
 		const scratch = createScratch()
-		const child = new StudyTaskChild(
-			buildStudyTaskOptions(writeStudyTaskAdapter(scratch, 'hold')),
-			1500,
-			new AbortController().signal,
-		)
+		const child = new StudyTaskChild({
+			...buildStudyTaskOptions(writeStudyTaskAdapter(scratch, 'hold')),
+			duration: 1500,
+			signal: new AbortController().signal,
+		})
 		try {
 			await expect(
 				new StudyDeadline({ duration: 8000, label: 'StudyTaskChild deadline' }).wait(
@@ -80,11 +80,11 @@ describe('StudyTaskChild', () => {
 
 	it('refuses to supervise the same child twice', async () => {
 		const scratch = createScratch()
-		const child = new StudyTaskChild(
-			buildStudyTaskOptions(writeStudyTaskAdapter(scratch, 'valid')),
-			5000,
-			new AbortController().signal,
-		)
+		const child = new StudyTaskChild({
+			...buildStudyTaskOptions(writeStudyTaskAdapter(scratch, 'valid')),
+			duration: 5000,
+			signal: new AbortController().signal,
+		})
 		const execution = child.execute({ operation: 'validate' })
 		try {
 			expect(() => child.execute({ operation: 'validate' })).toThrow(

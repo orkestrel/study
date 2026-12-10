@@ -1,5 +1,6 @@
 import type { StudyEvidence } from '@src/core'
 import type { JSONValue } from '@orkestrel/contract'
+import type { StudyAgentTraceGoalInterface } from './types.js'
 
 /**
  * Holds one goal's retained trace rows.
@@ -10,7 +11,7 @@ import type { JSONValue } from '@orkestrel/contract'
  * goal.rows // [{ event: 'note', goal: 'open-order', value: 'looked up the order' }]
  * ```
  */
-export class StudyAgentTraceGoal {
+export class StudyAgentTraceGoal implements StudyAgentTraceGoalInterface {
 	readonly #goal: string
 	readonly #rows: StudyEvidence[] = []
 

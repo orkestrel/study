@@ -1,4 +1,4 @@
-import type { StudyAgentPlan, StudyAgentResponse } from './types.js'
+import type { StudyAgentPlan, StudyAgentResponse, StudyAgentScriptGoalInterface } from './types.js'
 
 /**
  * Serves one goal's owned response sequence in declared order.
@@ -9,7 +9,7 @@ import type { StudyAgentPlan, StudyAgentResponse } from './types.js'
  * goal.take() === plan.responses[0] // true
  * ```
  */
-export class StudyAgentScriptGoal {
+export class StudyAgentScriptGoal implements StudyAgentScriptGoalInterface {
 	readonly #plan: StudyAgentPlan
 	#cursor = 0
 

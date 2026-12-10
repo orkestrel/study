@@ -1,5 +1,10 @@
-import type { StudyContext, StudyGoal, StudyProduct, StudySessionInterface } from '@src/core'
-import type { StudyOperation, StudyParentTicket, StudyProcessSessionOptions } from './types.js'
+import type { StudyContext, StudyGoal, StudyProduct } from '@src/core'
+import type {
+	StudyOperation,
+	StudyParentTicket,
+	StudyProcessSessionInterface,
+	StudyProcessSessionOptions,
+} from './types.js'
 import type { JSONValue } from '@orkestrel/contract'
 import type { ChildProcess } from 'node:child_process'
 import {
@@ -11,7 +16,7 @@ import {
 	isStudyProduct,
 	isStudyUsage,
 } from '@src/core'
-import { isNumber, isRecord } from '@orkestrel/contract'
+import { isNumber, isRecord, pickDefined } from '@orkestrel/contract'
 import { execFile, fork } from 'node:child_process'
 import { mkdtemp } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
@@ -42,7 +47,7 @@ import {
  * await session.close()
  * ```
  */
-export class StudyProcessSession implements StudySessionInterface {
+export class StudyProcessSession implements StudyProcessSessionInterface {
 	#options: StudyProcessSessionOptions
 	#control: StudyControl
 	#listeners = new AbortController()
@@ -65,7 +70,7 @@ export class StudyProcessSession implements StudySessionInterface {
 		this.#options = {
 			...structuredClone(configuration),
 			signal,
-			...(observer === undefined ? {} : { observer }),
+			...pickDefined({ observer }),
 		}
 		this.#control = new StudyControl(signal)
 	}

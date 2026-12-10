@@ -1,10 +1,20 @@
 import type { StudySeriesEvent, StudyTrial } from '@src/core'
 import type { ServerSinkInterface, StreamTargetInterface } from '@orkestrel/console/server'
 import type { StudyAgentTraceMilestone } from '../agents/types.js'
-import type { StudyProgressPresenterOptions } from './types.js'
-import { isRecord } from '@orkestrel/contract'
+import type { StudyProgressPresenterInterface, StudyProgressPresenterOptions } from './types.js'
+import { refuseStudyOption } from '@src/core'
+import {
+	defaultOption,
+	isFiniteNumber,
+	isFunction,
+	isRecord,
+	lazyOption,
+	literalOf,
+	optionalOption,
+	resolveOptions,
+} from '@orkestrel/contract'
 import { formatDuration } from '@orkestrel/console'
-import { createServerSink } from '@orkestrel/console/server'
+import { createServerSink, isStreamTarget } from '@orkestrel/console/server'
 import { valueToWire } from '../processes/helpers.js'
 import { STUDY_HEARTBEAT_DURATION } from './constants.js'
 import { formatStudySeriesLine, formatStudyTraceLine } from './helpers.js'
@@ -24,7 +34,7 @@ import { formatStudySeriesLine, formatStudyTraceLine } from './helpers.js'
  * presenter.close()
  * ```
  */
-export class StudyProgressPresenter {
+export class StudyProgressPresenter implements StudyProgressPresenterInterface {
 	readonly #sink: ServerSinkInterface
 	readonly #target: StreamTargetInterface
 	readonly #mode: 'tty' | 'line'
@@ -41,12 +51,25 @@ export class StudyProgressPresenter {
 	 * @param options - Target stream, presentation mode, heartbeat interval, and external trace callback.
 	 */
 	constructor(options: StudyProgressPresenterOptions = {}) {
-		const target = options.stderr ?? process.stderr
-		this.#target = target
-		this.#sink = createServerSink({ stdout: target, stderr: target })
-		this.#mode = options.mode ?? (target.isTTY === true ? 'tty' : 'line')
-		this.#heartbeat = options.heartbeat ?? STUDY_HEARTBEAT_DURATION
-		this.#trace = options.trace
+		const resolved = resolveOptions(
+			options,
+			{
+				stderr: lazyOption(isStreamTarget, () => process.stderr, {
+					limit: 'a writable stream target',
+				}),
+				mode: optionalOption(literalOf('tty', 'line'), { limit: 'tty or line' }),
+				heartbeat: defaultOption(isFiniteNumber, STUDY_HEARTBEAT_DURATION, {
+					limit: 'a finite number of milliseconds',
+				}),
+				trace: optionalOption(isFunction, { limit: 'a function' }),
+			},
+			{ door: 'StudyProgressPresenter', refuse: refuseStudyOption },
+		)
+		this.#target = resolved.stderr
+		this.#sink = createServerSink({ stdout: resolved.stderr, stderr: resolved.stderr })
+		this.#mode = resolved.mode ?? (resolved.stderr.isTTY === true ? 'tty' : 'line')
+		this.#heartbeat = resolved.heartbeat
+		this.#trace = resolved.trace
 	}
 
 	/** Arms the unrefed periodic heartbeat timer until `done` or `close`. */

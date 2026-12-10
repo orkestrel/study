@@ -1,4 +1,5 @@
 import type { StudyContext } from '@src/core'
+import type { StudyProcessGoalInterface } from './types.js'
 
 /** Holds one goal's parent context and the worker admission sequence it issues while the goal runs.
  * @example Issue worker admissions in sequence
@@ -15,7 +16,7 @@ import type { StudyContext } from '@src/core'
  * goal.issue(2) // 2
  * ```
  */
-export class StudyProcessGoal {
+export class StudyProcessGoal implements StudyProcessGoalInterface {
 	readonly #context: StudyContext
 	#issued = 0
 

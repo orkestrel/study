@@ -1,5 +1,5 @@
 import type { StudyRole, StudySessionInterface } from '@src/core'
-import type { StudyOperation } from './types.js'
+import type { StudyOperation, StudyWorkerInterface } from './types.js'
 import type {
 	StudyExchangeSinkInterface,
 	StudyExchangeRow,
@@ -63,7 +63,7 @@ import {
  * await new StudyWorker().execute()
  * ```
  */
-export class StudyWorker {
+export class StudyWorker implements StudyWorkerInterface {
 	#control = new StudyControl()
 	#channel: StudyChannel | undefined
 	#artifacts: StudyArtifactLoader | undefined

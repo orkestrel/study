@@ -1,5 +1,5 @@
 import type { StudyArtifactIdentity } from '@src/core'
-import type { StudyArtifactLoaderOptions } from './types.js'
+import type { StudyArtifactLoaderInterface, StudyArtifactLoaderOptions } from './types.js'
 import type { StudyAdapterInterface, StudyArtifactModule } from '../adapters/types.js'
 import { StudyError } from '@src/core'
 import { dirname, isAbsolute } from 'node:path'
@@ -32,7 +32,7 @@ import {
  * artifacts.verify()
  * ```
  */
-export class StudyArtifactLoader {
+export class StudyArtifactLoader implements StudyArtifactLoaderInterface {
 	#options: StudyArtifactLoaderOptions
 	#loader: ArtifactLoader | undefined
 	#instrument: ArtifactLoader | undefined

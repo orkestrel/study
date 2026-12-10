@@ -1,5 +1,5 @@
 import type { JSONValue } from '@orkestrel/contract'
-import type { StudyOllamaActivity } from './types.js'
+import type { StudyOllamaActivity, StudyOllamaGoalInterface } from './types.js'
 
 /**
  * Holds one goal's accounting boundary and whether its checkpoint has joined a dispatch row.
@@ -11,7 +11,7 @@ import type { StudyOllamaActivity } from './types.js'
  * goal.attach() // undefined
  * ```
  */
-export class StudyOllamaGoal {
+export class StudyOllamaGoal implements StudyOllamaGoalInterface {
 	readonly #activity: StudyOllamaActivity
 	#attached = false
 

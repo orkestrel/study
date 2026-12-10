@@ -1,4 +1,10 @@
-import type { StudyContext, StudyRole, StudyTicketInterface, StudyAgentDispatch } from '@src/core'
+import type {
+	StudyContext,
+	StudyLatchInterface,
+	StudyRole,
+	StudyTicketInterface,
+	StudyAgentDispatch,
+} from '@src/core'
 import type { JSONValue } from '@orkestrel/contract'
 import type { TimeoutInterface } from '@orkestrel/timeout'
 import type { OllamaMetrics, OllamaOptions, extractMetrics } from '@orkestrel/ollama'
@@ -6,6 +12,7 @@ import type {
 	StudyExchangeHistory,
 	StudyExchangeIdentity,
 	StudyExchangePath,
+	StudyExchangeReply,
 	StudyExchangeSinkInterface,
 } from '../stores/types.js'
 
@@ -407,13 +414,132 @@ export interface StudyOllamaExchangeOptions {
 	readonly served: boolean
 }
 
-/** Tracks one owned HTTP response until its end or cancellation. */
-export interface StudyOllamaWire extends StudyOllamaExchangeOptions {
+/** Tracks one owned HTTP response through its counted bytes, decoded rows, terminal and settlement. */
+export interface StudyOllamaExchangeInterface {
+	/** Holds the recording deadline armed immediately before send, released at settlement. */
+	readonly deadline: TimeoutInterface | undefined
+	/** Holds the admission registry key until this exchange settles. */
+	readonly slot: symbol
+	/** Holds the sidecar identity when recording is declared. */
+	readonly identity: StudyExchangeIdentity | undefined
+	/** Holds bounded reply headers in native iteration order. */
+	readonly headers: ReadonlyArray<readonly [string, string]>
+	/** Holds the combined request and response byte ceiling admitted for this exchange. */
+	readonly ceiling: number
+	/** Holds the goal's accounting boundary the request was dispatched under. */
+	readonly activity: StudyOllamaActivity
+	/** Holds the dispatched request's validated facts. */
+	readonly request: StudyOllamaRequest
+	/** Holds the admission ticket the request holds until settlement. */
+	readonly ticket: StudyTicketInterface
+	/** Holds the signal that cancels the native response. */
+	readonly signal: AbortSignal
+	/** Holds the native response reader. */
+	readonly reader: ReadableStreamDefaultReader<Uint8Array>
+	/** Holds the strict decoder the response text passes through. */
+	readonly decoder: StudyOllamaDecoderInterface
+	/** Holds the HTTP status the daemon answered with. */
+	readonly status: number
+	/** Holds the monotonic millisecond reading taken when the exchange started. */
+	readonly started: number
+	/** Holds the trial-local request id. */
+	readonly id: number
+	/** Holds the monotonic millisecond reading taken immediately before native fetch. */
+	readonly sent: number
+	/** Holds the canonical dispatch this wire request was made for, when the caller measured one. */
+	readonly dispatch: StudyAgentDispatch | undefined
+	/** Reports whether a keyed replay served the response from a recording. */
+	readonly served: boolean
+	/** Holds the encoded request bytes plus every response byte counted so far. */
+	readonly bytes: number
 	/** Holds the decoded response text not yet consumed as complete rows. */
 	readonly text: string
+	/** Holds the validated terminal row after observation. */
 	readonly terminal: StudyOllamaTerminal | undefined
 	/** Holds the daemon telemetry, the Ollama metrics of the terminal row, after observation. */
 	readonly telemetry: OllamaMetrics | undefined
 	/** Reports whether the request was accounted, finished or failed. */
 	readonly settled: boolean
+	/** Reports whether a sidecar terminal has already been admitted. */
+	readonly recorded: boolean
+	/** Reports whether the consumer aborted the response; native accounting continues independently. */
+	readonly aborted: boolean
+	/** Holds the exact bounded bytes and native chunk lengths observed so far. */
+	readonly reply: StudyExchangeReply
+	/** Marks the response aborted by its consumer for the finalizer; known EOF accounting continues.
+	 * @param reason - The normalized consumer reason; the first abort keeps its identity.
+	 */
+	abort(reason: unknown): void
+	/** Refuses further response work after the consumer aborted. */
+	check(): void
+	/** Retains one bounded chunk before decoding changes its representation.
+	 * @param chunk - The native response bytes already counted under the ceiling.
+	 */
+	retain(chunk: Uint8Array): void
+	/** Marks a sidecar terminal admitted so failure cleanup cannot append another. */
+	record(): void
+	/** Adds a response chunk's bytes to the tally and refuses a tally beyond the allowance.
+	 * @param length - The chunk's byte length.
+	 * @param limit - The response byte allowance.
+	 */
+	count(length: number, limit: number): void
+	/** Appends a chunk to the retained text through the strict decoder.
+	 * @param chunk - The next response bytes.
+	 */
+	decode(chunk: Uint8Array): void
+	/** Appends what the strict decoder still holds after the last chunk. */
+	flush(): void
+	/** Takes the complete lines of the retained text and keeps the unfinished tail.
+	 * @param final - If `true`, the whole text is consumed and nothing is kept; if `false`, the last line is kept as an unfinished tail.
+	 * @returns The lines in arrival order.
+	 */
+	take(final: boolean): readonly string[]
+	/** Retains what a row read as its terminal and its daemon telemetry.
+	 * @param terminal - The terminal the row validated as, or undefined when the row is not terminal.
+	 * @param telemetry - The daemon telemetry of that row, or undefined when it is not observed.
+	 */
+	observe(terminal: StudyOllamaTerminal | undefined, telemetry: OllamaMetrics | undefined): void
+	/** Marks the request accounted, finished or failed. */
+	settle(): void
+}
+
+/** Holds one goal's accounting boundary and whether its checkpoint has joined a dispatch row. */
+export interface StudyOllamaGoalInterface {
+	/** Reports the goal's accounting boundary. */
+	readonly activity: StudyOllamaActivity
+	/** Hands out the goal's checkpoint for its first observed dispatch.
+	 * @returns The checkpoint the first time it is asked for; undefined afterwards and whenever the goal has none.
+	 */
+	attach(): JSONValue | undefined
+}
+
+/** Dispatches admitted study model requests to a pinned Ollama daemon with custody evidence. */
+export interface StudyOllamaTransportInterface extends StudyLatchInterface {
+	/** Binds subsequent wire requests to one live goal until `clear` or `close` ends it.
+	 * @param activity - The goal's accounting boundary.
+	 */
+	prepare(activity: StudyOllamaActivity): void
+	/** Ends the bound goal so another goal can be prepared; a request already admitted keeps its own goal. */
+	clear(): void
+	/** Checks every pinned serving identity through admitted inventory and metadata requests.
+	 * @returns Completion after inventory validation and support evidence.
+	 */
+	verify(): Promise<void>
+	/** Dispatches exactly one admitted request with bounded streaming reads.
+	 * @param role - The accountable responsibility.
+	 * @param input - The exact configured URL.
+	 * @param init - The native fetch settings.
+	 * @param original - The immutable canonical dispatch the caller measured for this request.
+	 * @returns A validated streaming response.
+	 */
+	fetch(
+		role: StudyRole,
+		input: string | URL | Request,
+		init?: RequestInit,
+		original?: StudyAgentDispatch,
+	): Promise<Response>
+	/** Cancels every outstanding native reader and permanently closes the transport.
+	 * @returns Shared completion after response finalization and native cancellation.
+	 */
+	close(): Promise<void>
 }

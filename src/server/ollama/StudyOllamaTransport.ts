@@ -1,10 +1,4 @@
-import type {
-	StudyRole,
-	StudyStop,
-	StudyTicketInterface,
-	StudyAgentDispatch,
-	StudyLatchInterface,
-} from '@src/core'
+import type { StudyRole, StudyStop, StudyTicketInterface, StudyAgentDispatch } from '@src/core'
 import type { BudgetError } from '@orkestrel/budget'
 import type { JSONValue } from '@orkestrel/contract'
 import type { OllamaMetrics } from '@orkestrel/ollama'
@@ -15,6 +9,7 @@ import type {
 	StudyOllamaRequest,
 	StudyOllamaSnapshot,
 	StudyOllamaTerminal,
+	StudyOllamaTransportInterface,
 	StudyOllamaTransportOptions,
 } from './types.js'
 import type { StudyExchangeIdentity, StudyExchangeDeclaration } from '../stores/types.js'
@@ -27,11 +22,23 @@ import {
 	StudyMeter,
 	readStudyFailure,
 	buildStudyAgentDispatch,
+	refuseStudyOption,
 	studyStopToJSON,
 } from '@src/core'
 import { Abort } from '@orkestrel/abort'
 import { isBudgetError } from '@orkestrel/budget'
-import { isFunction, isNonEmptyString, isRecord, isString, parseJSON } from '@orkestrel/contract'
+import {
+	isBoolean,
+	isFunction,
+	isNonEmptyString,
+	isObject,
+	isRecord,
+	isString,
+	optionalOption,
+	parseJSON,
+	requiredOption,
+	resolveOptions,
+} from '@orkestrel/contract'
 import { MAX_TIMEOUT_MS, Timeout } from '@orkestrel/timeout'
 import { buildStudyOllamaSnapshot, buildStudyOllamaTransportOptions } from './cloners.js'
 import { StudyOllamaExchange } from './StudyOllamaExchange.js'
@@ -66,7 +73,7 @@ import {
  * await transport.close()
  * ```
  */
-export class StudyOllamaTransport implements StudyLatchInterface {
+export class StudyOllamaTransport implements StudyOllamaTransportInterface {
 	readonly #options: StudyOllamaTransportOptions
 	readonly #declaration: StudyExchangeDeclaration | undefined
 	readonly #sender: StudyOllamaFetchFunction | undefined
@@ -97,10 +104,34 @@ export class StudyOllamaTransport implements StudyLatchInterface {
 	 */
 	constructor(options: StudyOllamaTransportOptions) {
 		const owned = buildStudyOllamaTransportOptions(options)
-		if (owned.fetch !== undefined && !isFunction(owned.fetch))
-			throw new StudyError('CONFIG', 'Ollama fetch collaborator must be callable')
-		if (owned.fetch !== undefined && owned.replay !== undefined)
-			throw new StudyError('CONFIG', 'Ollama fetch and replay are mutually exclusive')
+		resolveOptions(
+			owned,
+			{
+				url: requiredOption(isString),
+				room: requiredOption(isRecord),
+				limit: requiredOption(isRecord),
+				models: requiredOption(isRecord),
+				roles: requiredOption(isRecord),
+				signal: requiredOption(isObject),
+				observe: requiredOption(isBoolean),
+				extract: requiredOption(isFunction),
+				metadata: requiredOption(isRecord),
+				exchanges: optionalOption(isObject),
+				fetch: optionalOption(isFunction),
+				replay: optionalOption(isObject),
+			},
+			{
+				door: 'StudyOllamaTransport',
+				refuse: (fault) =>
+					fault.key === 'fetch'
+						? new StudyError('CONFIG', 'Ollama fetch collaborator must be callable')
+						: refuseStudyOption(fault),
+				check: (candidate) => {
+					if (candidate.fetch !== undefined && candidate.replay !== undefined)
+						throw new StudyError('CONFIG', 'Ollama fetch and replay are mutually exclusive')
+				},
+			},
+		)
 		this.#sender = owned.replay?.fetch ?? owned.fetch
 		validateStudyOllamaRoles(owned.roles, owned.models)
 		this.#declaration = structuredClone(validateStudyOllamaCapture(owned))

@@ -1,6 +1,6 @@
 import type { OllamaDaemonIdentity, OllamaDaemonInterface } from '@orkestrel/ollama/server'
 import type { StudyTrial } from '@src/core'
-import type { StudyDaemonSessionOptions } from './types.js'
+import type { StudyDaemonSessionInterface, StudyDaemonSessionOptions } from './types.js'
 import type { StudyExchangeDestination } from '../stores/types.js'
 import { StudyError } from '@src/core'
 import { canonicalStringify } from '@orkestrel/contract'
@@ -16,7 +16,7 @@ import { StudyDaemonTrial } from './StudyDaemonTrial.js'
  * try { await session.start() } finally { await session.stop() }
  * ```
  */
-export class StudyDaemonSession {
+export class StudyDaemonSession implements StudyDaemonSessionInterface {
 	readonly #options: StudyDaemonSessionOptions
 	#daemon: OllamaDaemonInterface | undefined
 	#shutdown: Promise<void> | undefined

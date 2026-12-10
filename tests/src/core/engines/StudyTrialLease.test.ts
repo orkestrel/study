@@ -122,29 +122,28 @@ describe('StudyTrialLease', () => {
 		for (const seed of [{ trial: 'r1-s1-a1', goal: 'read' }, undefined]) {
 			const control = new StudyControl()
 			const series = new StudyScope({ limit: manifest.bounds.series, control, label: 'Series' })
-			const lease = new StudyTrialLease(
-				trial,
-				{
-					manifest,
-					driver: {
-						async open(entry, _signal, value): Promise<StudySessionInterface> {
-							opened.handler(entry.id, value)
-							return {
-								async execute(goal): Promise<StudyProduct> {
-									return { value: goal.id, partial: false }
-								},
-								async close(): Promise<void> {},
-							}
-						},
+			const lease = new StudyTrialLease(trial, {
+				limit: manifest.bounds.trial,
+				driver: {
+					async open(entry, _signal, value): Promise<StudySessionInterface> {
+						opened.handler(entry.id, value)
+						return {
+							async execute(goal): Promise<StudyProduct> {
+								return { value: goal.id, partial: false }
+							},
+							async close(): Promise<void> {},
+						}
 					},
-					store: custody.store,
-					signal: control.signal,
-					...(seed === undefined ? {} : { seed }),
 				},
+				store: custody.store,
+				...(seed === undefined ? {} : { seed }),
 				control,
 				series,
-				new StudyDeadline({ duration: manifest.bounds.request.duration, label: 'Cleanup' }),
-			)
+				deadline: new StudyDeadline({
+					duration: manifest.bounds.request.duration,
+					label: 'Cleanup',
+				}),
+			})
 			try {
 				await lease.open()
 				expect(await lease.close()).toBeUndefined()

@@ -79,3 +79,12 @@ export interface StudyLatchInterface {
 	 */
 	fail(error: unknown): void
 }
+
+/**
+ * Configures the judge delegate wrapper with its operational failure owner.
+ * @remarks
+ * - `latch` — the owner that retains the first operational failure
+ */
+export interface StudyAgentJudgeOptions {
+	readonly latch: StudyLatchInterface
+}

@@ -1,8 +1,15 @@
+import type { JSONValue } from '@orkestrel/contract'
 import type {
 	StudyAdmissionInterface,
+	StudyAttempt,
 	StudyCharge,
+	StudyDriverInterface,
 	StudyFailure,
 	StudyLimit,
+	StudySeriesResult,
+	StudySessionInterface,
+	StudySinkInterface,
+	StudyStoreInterface,
 	StudyUsage,
 } from '../types.js'
 
@@ -117,4 +124,50 @@ export interface StudyRequestOptions {
 	readonly duration: number
 	readonly control: StudyControlInterface
 	readonly settle: StudySettlementHandler
+}
+
+/** Executes a frozen serial study schedule with finite admission and sticky failures. */
+export interface StudySeriesInterface {
+	/** Reports the terminal group result after `execute` finishes. */
+	readonly result: StudySeriesResult | undefined
+	/** Runs scheduled pending trials inside optional budget, resume, and wager bounds.
+	 * @returns Ordered terminal attempts without task success labels.
+	 */
+	execute(): Promise<readonly StudyAttempt[]>
+}
+
+/**
+ * Supplies one trial lease's owned inputs, failure owner, series scope, and cleanup deadline.
+ * @remarks
+ * `limit` is the trial allowance the lease's own scope enforces. `driver` opens the trial session
+ * and `store` starts evidence custody. `seed` is the checkpoint row value handed to the driver;
+ * absent opens fresh state. `control` owns the series failure, `series` is the enclosing series
+ * admission scope, and `deadline` bounds custody and cleanup.
+ */
+export interface StudyTrialLeaseOptions {
+	readonly limit: StudyLimit
+	readonly driver: StudyDriverInterface
+	readonly store: StudyStoreInterface
+	readonly seed?: JSONValue
+	readonly control: StudyControlInterface
+	readonly series: StudyScopeInterface
+	readonly deadline: StudyDeadlineInterface
+}
+
+/** Holds one trial's evidence custody, admission scope, and driver session from opening to cleanup. */
+export interface StudyTrialLeaseInterface {
+	/** Reports the trial scope after opening; undefined when the trial inherited a failure. */
+	readonly scope: StudyScopeInterface | undefined
+	/** Reports the trial's evidence sink after custody starts. */
+	readonly evidence: StudySinkInterface | undefined
+	/** Reports the driver session after it opens. */
+	readonly session: StudySessionInterface | undefined
+	/** Starts evidence custody and, unless a failure is latched, opens the trial scope and driver session.
+	 * @returns Nothing after the session opened, or after custody alone started under a latched failure.
+	 */
+	open(): Promise<void>
+	/** Closes the opened session, or a session that opened late, then the trial scope.
+	 * @returns The cleanup failure, or undefined when cleanup succeeded or repeated the latched failure.
+	 */
+	close(): Promise<StudyFailure | undefined>
 }

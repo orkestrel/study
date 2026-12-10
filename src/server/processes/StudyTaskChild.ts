@@ -1,8 +1,19 @@
 import type { ChildProcess } from 'node:child_process'
-import type { StudyTaskOptions, StudyTaskResult } from './types.js'
-import { StudyError, isStudyDigest } from '@src/core'
-import { isJSONValue, isRecord, isString } from '@orkestrel/contract'
+import type { StudyTaskChildInterface, StudyTaskChildOptions, StudyTaskResult } from './types.js'
+import { StudyError, isStudyDigest, refuseStudyOption } from '@src/core'
+import {
+	arrayOf,
+	instanceOf,
+	isFiniteNumber,
+	isJSONValue,
+	isRecord,
+	isString,
+	optionalOption,
+	requiredOption,
+	resolveOptions,
+} from '@orkestrel/contract'
 import { fork } from 'node:child_process'
+import { isStudyClosure } from '../commands/validators.js'
 import { STUDY_FRAME_BYTES, STUDY_LOG_BYTES, STUDY_TASK_OPERATION } from './constants.js'
 import { drainStudyChild, terminateStudyChild } from './helpers.js'
 
@@ -12,12 +23,12 @@ import { drainStudyChild, terminateStudyChild } from './helpers.js'
  * ```ts
  * declare const options: StudyTaskOptions
  * declare const frame: Readonly<Record<string, unknown>>
- * const child = new StudyTaskChild(options, 60000, new AbortController().signal)
+ * const child = new StudyTaskChild({ ...options, duration: 60000, signal: new AbortController().signal })
  * const result = await child.execute(frame)
  * ```
  */
-export class StudyTaskChild {
-	readonly #options: StudyTaskOptions
+export class StudyTaskChild implements StudyTaskChildInterface {
+	readonly #options: StudyTaskChildOptions
 	readonly #duration: number
 	readonly #signal: AbortSignal
 	#failure: unknown
@@ -26,14 +37,26 @@ export class StudyTaskChild {
 	#executed = false
 
 	/** Binds one adapter evaluation to its owned route, validated deadline and caller cancellation.
-	 * @param options - The owning task's snapshotted entry, root and selection.
-	 * @param duration - The validated deadline in milliseconds.
-	 * @param signal - Caller cancellation.
+	 * @param options - The owning task's snapshotted entry, root and selection, the validated deadline in milliseconds, and the caller's cancellation.
+	 * @throws StudyError - Thrown with code `CONFIG` when a route member, the deadline, or the cancellation is invalid.
 	 */
-	constructor(options: StudyTaskOptions, duration: number, signal: AbortSignal) {
-		this.#options = options
-		this.#duration = duration
-		this.#signal = signal
+	constructor(options: StudyTaskChildOptions) {
+		const resolved = resolveOptions(
+			options,
+			{
+				entry: requiredOption(isString, { limit: 'a string path' }),
+				root: requiredOption(isString, { limit: 'a string path' }),
+				adapter: requiredOption(isString, { limit: 'a string path' }),
+				roots: requiredOption(arrayOf(isString), { limit: 'a list of string paths' }),
+				duration: requiredOption(isFiniteNumber, { limit: 'a finite number of milliseconds' }),
+				closure: optionalOption(isStudyClosure, { limit: 'a valid study closure' }),
+				signal: requiredOption(instanceOf(AbortSignal), { limit: 'an AbortSignal' }),
+			},
+			{ door: 'StudyTaskChild', refuse: refuseStudyOption },
+		)
+		this.#options = resolved
+		this.#duration = resolved.duration
+		this.#signal = resolved.signal
 	}
 
 	/** Forks the adapter child, sends one request frame and settles with its single verified response.

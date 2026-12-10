@@ -9,6 +9,7 @@ import type {
 	ArtifactLoadHandler,
 	ArtifactResolveHandler,
 	ArtifactSource,
+	ResolutionInterface,
 } from './types.js'
 import { isBuiltin, stripTypeScriptTypes } from 'node:module'
 import { basename, extname, join } from 'node:path'
@@ -31,7 +32,7 @@ import { computeArtifactManifestDigest, readArtifact } from './helpers.js'
  * })
  * ```
  */
-export class Resolution {
+export class Resolution implements ResolutionInterface {
 	#input: ArtifactHookInput
 	#files: ReadonlyMap<string, ArtifactSource>
 	#manifests: ReadonlySet<string>

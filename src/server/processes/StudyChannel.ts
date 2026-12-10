@@ -1,4 +1,10 @@
-import type { StudyChannelOptions, StudyFrame, StudyOperation, StudyResponse } from './types.js'
+import type {
+	StudyChannelInterface,
+	StudyChannelOptions,
+	StudyFrame,
+	StudyOperation,
+	StudyResponse,
+} from './types.js'
 import type { JSONValue } from '@orkestrel/contract'
 import { StudyControl, failureToStudyError, readStudyFailure } from '@src/core'
 import { STUDY_FRAME_BYTES, STUDY_PENDING_LIMIT, STUDY_PROGRESS_BYTES } from './constants.js'
@@ -21,7 +27,7 @@ import { isStudyFrame, isStudyProcessFailure } from './validators.js'
  * channel.close()
  * ```
  */
-export class StudyChannel {
+export class StudyChannel implements StudyChannelInterface {
 	#options: StudyChannelOptions
 	#control = new StudyControl()
 	readonly #responses = new Map<number, StudyResponse>()

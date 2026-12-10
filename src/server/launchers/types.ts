@@ -2,7 +2,6 @@ import type { StudyAllowance, StudyProviderDigest } from '@src/core'
 import type { StreamTargetInterface } from '@orkestrel/console/server'
 import type { StudyExecutionSelector } from '../commands/types.js'
 import type { StudyResultView } from '../stores/types.js'
-import type { StudyInstall } from './StudyInstall.js'
 
 /** Retains the bounded command exit and the text each captured stream carried. */
 export interface StudyLaunchResult {
@@ -116,11 +115,69 @@ export interface StudyRehearsalOptions {
  * ```
  */
 export interface StudyRehearsal {
-	readonly closure: StudyInstall | undefined
+	readonly closure: StudyInstallInterface | undefined
 	readonly freeze: StudyInstallResult
 	readonly check: StudyInstallResult | undefined
 	readonly execute: StudyInstallResult | undefined
 	readonly result: StudyResultView | undefined
 	readonly grade: StudyInstallResult | undefined
 	readonly report: StudyInstallResult | undefined
+}
+
+/** Dispatches private child routes before the public native supervisor. */
+export interface StudyCLIInterface {
+	/** Executes one route with truthful public exit semantics.
+	 * @param input - Native command arguments.
+	 * @returns The command, deadline, interruption, or invalid-input exit code.
+	 */
+	execute(input: readonly string[]): Promise<number>
+}
+
+/** Supervises finite command trees and binds offline check to execution. */
+export interface StudyLauncherInterface {
+	/** Checks and supervises the requested command under its finite native allowance.
+	 * @param input - Public command tokens.
+	 * @returns The exact operational or supervisor exit code.
+	 */
+	execute(input: readonly string[]): Promise<number>
+}
+
+/** Runs an installed Study executable through its public command line, in its root and under a deadline. */
+export interface StudyInstallInterface {
+	/** Reports the install root each command runs in. */
+	readonly root: string
+	/** Reports the Study executable each command runs. */
+	readonly entry: string
+	/** Runs the executable with only the given arguments and captures both streams under a deadline.
+	 * @param input - The command tokens after the entry.
+	 * @param duration - The deadline in milliseconds. Default: `STUDY_LAUNCH_DURATION + STUDY_LAUNCH_CLEANUP`.
+	 * @returns The exit code, 124 after the deadline, each captured stream, and the elapsed milliseconds.
+	 */
+	execute(input: readonly string[], duration?: number): Promise<StudyInstallResult>
+	/** Freezes a study, then checks, executes, reads, grades, and reports it through the frozen closure, skipping every step after a failed one.
+	 * @param options - The study, profile, absent working directory, and optional selection.
+	 * @returns The frozen closure and each step's outcome; a skipped step reads undefined.
+	 */
+	rehearse(options: StudyRehearsalOptions): Promise<StudyRehearsal>
+}
+
+/**
+ * Supplies one launched child's deadline, output route, and the launcher's interruption.
+ * @remarks
+ * `duration` is the deadline in milliseconds. `forward` routes each stream to this process, a
+ * target, or the result. `signal` is the launcher's interruption; an abort terminates the child and
+ * reports 130.
+ */
+export interface StudyLaunchChildOptions {
+	readonly duration: number
+	readonly forward: StudyLaunchForward
+	readonly signal: AbortSignal
+}
+
+/** Supervises one launched command child until it closes under its stdout allowance and deadline. */
+export interface StudyLaunchChildInterface {
+	/** Waits for the child to close and reports its exit code and the text each captured stream carried.
+	 * @returns The child's code, 130 after interruption or 124 after the deadline, with each captured stream.
+	 */
+	execute(): Promise<StudyLaunchResult>
 }

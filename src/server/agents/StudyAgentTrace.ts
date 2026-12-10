@@ -5,10 +5,19 @@ import type {
 	StudyAgentRole,
 	StudyAgentStage,
 	StudyAgentStamp,
+	StudyAgentTraceInterface,
 	StudyAgentTraceMilestone,
 	StudyAgentTraceOptions,
 } from './types.js'
-import { buildStudyAgentParts, StudyError } from '@src/core'
+import { buildStudyAgentParts, isStudyAgentRuntime, refuseStudyOption, StudyError } from '@src/core'
+import {
+	isBoolean,
+	isFunction,
+	optionalOption,
+	pickDefined,
+	requiredOption,
+	resolveOptions,
+} from '@orkestrel/contract'
 import { buildStudyAgentRevision } from './helpers.js'
 import { StudyAgentTraceGoal } from './StudyAgentTraceGoal.js'
 
@@ -24,7 +33,7 @@ import { StudyAgentTraceGoal } from './StudyAgentTraceGoal.js'
  * await trace.flush(evidence)
  * ```
  */
-export class StudyAgentTrace {
+export class StudyAgentTrace implements StudyAgentTraceInterface {
 	readonly #options: StudyAgentTraceOptions
 	// Dispatch identities per role; one current dispatch cannot be overtaken by another of its role
 	// because the consumer awaits each request before the next of that role.
@@ -41,7 +50,22 @@ export class StudyAgentTrace {
 	 * @param options - Runtime, observation switch and origin handler.
 	 */
 	constructor(options: StudyAgentTraceOptions) {
-		this.#options = { ...options }
+		const { runtime, observe } = resolveOptions(
+			options,
+			{
+				runtime: requiredOption(isStudyAgentRuntime, { limit: 'an Agent runtime' }),
+				observe: requiredOption(isBoolean),
+				origins: requiredOption(isFunction, { limit: 'a function' }),
+				observer: optionalOption(isFunction, { limit: 'a function' }),
+			},
+			{ door: 'StudyAgentTrace', refuse: refuseStudyOption },
+		)
+		this.#options = {
+			runtime,
+			observe,
+			origins: options.origins,
+			...pickDefined({ observer: options.observer }),
+		}
 	}
 
 	/** Reports the active goal; undefined between goals. */

@@ -2821,7 +2821,7 @@ describe('StudyOllamaTransport', () => {
 				(input: string | URL | Request, init?: RequestInit) =>
 					fixture.transport.fetch('judge', input, init),
 			)
-			const judge = new StudyAgentJudge(real, fixture.transport)
+			const judge = new StudyAgentJudge(real, { latch: fixture.transport })
 			await provider.generate(STUDY_AGENT_MESSAGES, signal)
 			await fixture.transport.verify()
 			await judge.ask(STUDY_JUDGE_REQUEST, signal)
@@ -2898,10 +2898,12 @@ describe('StudyOllamaTransport', () => {
 					(input: string | URL | Request, init?: RequestInit) =>
 						fixture.transport.fetch('judge', input, init),
 				)
-				await new StudyAgentJudge(real, fixture.transport).ask(STUDY_JUDGE_REQUEST, signal).then(
-					() => undefined,
-					() => undefined,
-				)
+				await new StudyAgentJudge(real, { latch: fixture.transport })
+					.ask(STUDY_JUDGE_REQUEST, signal)
+					.then(
+						() => undefined,
+						() => undefined,
+					)
 			}
 			for (const fixture of [declared, undeclared])
 				expect(fixture.goal.usage().map(({ role, tokens }) => [role, tokens])).toEqual([
@@ -3202,7 +3204,7 @@ describe('StudyOllamaTransport', () => {
 			try {
 				const calls = createRecorder<[]>()
 				const rejected = createRejectedStudyJudge(thrown, calls.handler)
-				const judge = new StudyAgentJudge(rejected, fixture.transport)
+				const judge = new StudyAgentJudge(rejected, { latch: fixture.transport })
 				const signal = new AbortController().signal
 				const outcomes: Array<{ readonly error: unknown }> = []
 				for (const request of [STUDY_JUDGE_REQUEST, STUDY_JUDGE_REQUEST]) {

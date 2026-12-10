@@ -8,12 +8,19 @@ import type {
 	StudyUsage,
 	StudyFailure,
 	StudyAdmissionInterface,
+	StudyArtifactIdentity,
+	StudyContext,
 	StudyControl,
+	StudySessionInterface,
 } from '@src/core'
-import type { StudyChannel } from './StudyChannel.js'
 import type { JSONValue } from '@orkestrel/contract'
 import type { ChildProcess } from 'node:child_process'
-import type { StudyValidation, StudyProgressTarget } from '../adapters/types.js'
+import type {
+	StudyAdapterInterface,
+	StudyArtifactModule,
+	StudyValidation,
+	StudyProgressTarget,
+} from '../adapters/types.js'
 import type { StudyClosure } from '../commands/types.js'
 import type { StudyExchangeDestination, StudySealedCustody } from '../stores/types.js'
 import type { StudyOllamaKeyedSelection, StudyOllamaReplaySelection } from '../ollama/types.js'
@@ -195,7 +202,7 @@ export interface StudyParentTicket {
 
 /** Holds the worker meter's parent-authorized transport and failure latch. */
 export interface StudyRemoteMeterOptions {
-	readonly channel: StudyChannel
+	readonly channel: StudyChannelInterface
 	readonly control: StudyControl
 }
 
@@ -218,4 +225,107 @@ export interface StudyRemoteTicketOptions {
 	readonly id: number
 	readonly signal: AbortSignal
 	readonly settle: StudySettleHandler
+}
+
+/** Binds consumer instrumentation separately from selected executable identities. */
+export interface StudyArtifactLoaderInterface {
+	/** Inventories bytes without importing selected code.
+	 * @returns Bound executable and instrumentation identities.
+	 */
+	inspect(): Promise<StudyArtifactIdentity>
+	/** Loads the adapter from the trial inventory.
+	 * @returns The complete consumer adapter.
+	 */
+	adapter(): Promise<StudyAdapterInterface>
+	/** Loads admitted built namespaces inside the trial child.
+	 * @returns The agent, subject and optional provider; a shared entry loads once and keeps each role.
+	 */
+	load(): Promise<StudyArtifactModule>
+	/** Refuses instrument and inventory drift after inspection. */
+	verify(): void
+}
+
+/** Correlates bounded IPC work and rejects every outstanding request on transport failure. */
+export interface StudyChannelInterface {
+	/** Reports the channel's lifecycle cancellation. */
+	readonly signal: AbortSignal
+	/** Sends one correlated domain request.
+	 * @param operation - The domain operation expected by the peer.
+	 * @param value - Public JSON payload.
+	 * @returns The peer's acknowledged result.
+	 */
+	request(operation: StudyOperation, value: JSONValue): Promise<JSONValue>
+	/** Forwards cancellation without closing the cleanup transport.
+	 * @param value - Validated goal, trial or ticket cancellation attribution.
+	 */
+	abort(value: JSONValue): void
+	/** Sends a bounded lightweight progress notification without blocking or consuming request quota.
+	 * @param value - Bounded milestone payload without prompt or response text.
+	 */
+	progress(value: JSONValue): void
+	/** Removes endpoint handlers and rejects all unresolved calls.
+	 * @param error - The first transport or owning lifecycle failure.
+	 */
+	close(error?: unknown): void
+}
+
+/** Holds one goal's parent context and the worker admission sequence it issues while the goal runs. */
+export interface StudyProcessGoalInterface {
+	/** Reports the parent meter and evidence sink the goal runs under. */
+	readonly context: StudyContext
+	/** Issues the identifier of the next worker admission when the worker asked for exactly that one.
+	 * @param requested - The identifier the worker supplied.
+	 * @returns The issued identifier, or undefined when the requested one is not the next in sequence.
+	 */
+	issue(requested: unknown): number | undefined
+}
+
+/** Bounds adapter evaluation by an independent native parent timer. */
+export interface StudyTaskInterface {
+	/** Executes one validation or grading operation in a fresh child.
+	 * @param request - Declarations, a sealed result's custody, or progress evidence, never a trial payload.
+	 * @param signal - Caller cancellation.
+	 * @returns Verified adapter output and active instrumentation identity.
+	 */
+	execute(request: StudyTaskRequest, signal: AbortSignal): Promise<StudyTaskResult>
+}
+
+/**
+ * Supplies one adapter child's owned route, validated deadline, and caller cancellation.
+ * @remarks
+ * The members of `StudyTaskOptions` are the owning task's snapshotted entry, root, and selection.
+ * `duration` is the validated deadline in milliseconds, and `signal` is the caller's cancellation.
+ */
+export interface StudyTaskChildOptions extends StudyTaskOptions {
+	readonly duration: number
+	readonly signal: AbortSignal
+}
+
+/** Supervises one forked adapter child until it closes with one verified response. */
+export interface StudyTaskChildInterface {
+	/** Forks the adapter child, sends one request frame and settles with its single verified response.
+	 * @param input - The validated request frame.
+	 * @returns The verified adapter output and instrumentation identity.
+	 */
+	execute(input: Readonly<Record<string, unknown>>): Promise<StudyTaskResult>
+}
+
+/** Evaluates only admitted instrumentation in a disposable native child. */
+export interface StudyTaskWorkerInterface {
+	/** Processes exactly one inherited request and returns a bounded response. */
+	execute(): Promise<void>
+}
+
+/** Executes one verified trial behind parent-authorized admission and custody. */
+export interface StudyWorkerInterface {
+	/** Serves the inherited IPC channel until its parent disconnects.
+	 * @returns Completion after channel and acquired session cleanup.
+	 */
+	execute(): Promise<void>
+}
+
+/** Supervises one forked worker child across readiness verification, trial execution, and teardown. */
+export interface StudyProcessSessionInterface extends StudySessionInterface {
+	/** Starts the child and verifies its artifact-bound readiness. */
+	start(): Promise<void>
 }

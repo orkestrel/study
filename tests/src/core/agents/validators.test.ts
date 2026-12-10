@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import * as agent from '@orkestrel/agent'
-import { isStudyAgentGauge, isStudyAgentRuntime } from '../../../../src/core/agents/validators.js'
+import {
+	isStudyAgentGauge,
+	isStudyAgentRuntime,
+	isStudyLatch,
+} from '../../../../src/core/agents/validators.js'
 import {
 	STUDY_AGENT_VALID_GAUGES,
 	STUDY_AGENT_INVALID_GAUGES,
@@ -29,6 +33,34 @@ describe('isStudyAgentGauge', () => {
 		const revoked = Proxy.revocable({}, {})
 		revoked.revoke()
 		expect(isStudyAgentGauge(revoked.proxy)).toBe(false)
+	})
+})
+
+describe('isStudyLatch', () => {
+	it('admits any value holding callable check and fail members', () => {
+		expect(isStudyLatch({ check: () => undefined, fail: () => undefined })).toBe(true)
+	})
+
+	it('refuses a value missing or mistyping a member', () => {
+		expect(isStudyLatch({ check: () => undefined })).toBe(false)
+		expect(isStudyLatch({ fail: () => undefined })).toBe(false)
+		expect(isStudyLatch({ check: 1, fail: () => undefined })).toBe(false)
+		expect(isStudyLatch({ check: () => undefined, fail: 'fail' })).toBe(false)
+		expect(isStudyLatch(undefined)).toBe(false)
+		expect(isStudyLatch('latch')).toBe(false)
+	})
+
+	it('returns false instead of throwing for a hostile accessor and a revoked proxy', () => {
+		const hostile = Object.defineProperty({ fail: () => undefined }, 'check', {
+			get(): never {
+				throw new Error('Refused read')
+			},
+			enumerable: true,
+		})
+		expect(isStudyLatch(hostile)).toBe(false)
+		const revoked = Proxy.revocable({}, {})
+		revoked.revoke()
+		expect(isStudyLatch(revoked.proxy)).toBe(false)
 	})
 })
 

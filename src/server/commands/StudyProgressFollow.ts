@@ -2,8 +2,23 @@ import type { StudyManifest, StudyTrial } from '@src/core'
 import type { NDJSONParserInterface } from '@orkestrel/ndjson'
 import type { FSWatcher } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
-import type { StudyProgressAdvance, StudyProgressFollowOptions } from './types.js'
-import { StudyError } from '@src/core'
+import type {
+	StudyProgressAdvance,
+	StudyProgressFollowInterface,
+	StudyProgressFollowOptions,
+} from './types.js'
+import { StudyError, refuseStudyOption } from '@src/core'
+import {
+	defaultOption,
+	instanceOf,
+	isFiniteNumber,
+	isString,
+	literalOf,
+	optionalOption,
+	requiredOption,
+	resolveOptions,
+} from '@orkestrel/contract'
+import { isStreamTarget } from '@orkestrel/console/server'
 import { createNDJSONParser } from '@orkestrel/ndjson'
 import { constants, watch } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
@@ -11,7 +26,7 @@ import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { matchesSystemError } from '../helpers.js'
 import { checkStudyDirectory, readStudyProgressAttempt } from '../stores/helpers.js'
-import { isStudyCustodyEvidence } from '../stores/validators.js'
+import { isStudyCustodyEvidence, isStudyCustodyManifest } from '../stores/validators.js'
 import { STUDY_FOLLOW_INTERVAL } from './constants.js'
 import { formatStudyProgressAdvance } from './helpers.js'
 
@@ -35,7 +50,7 @@ import { formatStudyProgressAdvance } from './helpers.js'
  * await follower.execute()
  * ```
  */
-export class StudyProgressFollow {
+export class StudyProgressFollow implements StudyProgressFollowInterface {
 	readonly #directory: string
 	readonly #manifest: StudyManifest
 	readonly #from: string | undefined
@@ -58,15 +73,30 @@ export class StudyProgressFollow {
 	 * @param options - Result directory, manifest, optional `--from` filter, format, stdout target, and cancellation.
 	 */
 	constructor(options: StudyProgressFollowOptions) {
-		this.#directory = options.directory
-		this.#manifest = options.manifest
-		this.#from = options.from
-		this.#format = options.format
-		this.#stdout = options.stdout
-		this.#signal = options.signal
-		this.#interval = options.interval ?? STUDY_FOLLOW_INTERVAL
+		const resolved = resolveOptions(
+			options,
+			{
+				directory: requiredOption(isString, { limit: 'a string path' }),
+				manifest: requiredOption(isStudyCustodyManifest, { limit: 'a valid study manifest' }),
+				from: optionalOption(isString),
+				format: requiredOption(literalOf('ndjson', 'text'), { limit: 'ndjson or text' }),
+				stdout: requiredOption(isStreamTarget, { limit: 'a writable stream target' }),
+				signal: requiredOption(instanceOf(AbortSignal), { limit: 'an AbortSignal' }),
+				interval: defaultOption(isFiniteNumber, STUDY_FOLLOW_INTERVAL, {
+					limit: 'a finite number of milliseconds',
+				}),
+			},
+			{ door: 'StudyProgressFollow', refuse: refuseStudyOption },
+		)
+		this.#directory = resolved.directory
+		this.#manifest = resolved.manifest
+		this.#from = resolved.from
+		this.#format = resolved.format
+		this.#stdout = resolved.stdout
+		this.#signal = resolved.signal
+		this.#interval = resolved.interval
 		this.#horizons = new Map(
-			options.manifest.scenarios.map(
+			resolved.manifest.scenarios.map(
 				(scenario) => [scenario.id, scenario.goals.map(({ id }) => id)] as const,
 			),
 		)
