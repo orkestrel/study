@@ -94,28 +94,28 @@
 		"prepublishOnly": "npm run format:check && npm run lint:check && npm run check && npm run build && npm test && npm run test:distribution -- --mode release"
 	},
 	"dependencies": {
-		"@orkestrel/abort": "^0.0.23",
-		"@orkestrel/budget": "^0.0.24",
-		"@orkestrel/console": "^0.0.27",
-		"@orkestrel/contract": "^0.0.30",
-		"@orkestrel/emitter": "^0.0.22",
-		"@orkestrel/ndjson": "^0.0.24",
-		"@orkestrel/ollama": "^0.0.53",
-		"@orkestrel/process": "^0.0.26",
-		"@orkestrel/timeout": "^0.0.23",
-		"@orkestrel/tool": "^0.0.30"
+		"@orkestrel/abort": "^0.0.24",
+		"@orkestrel/budget": "^0.0.25",
+		"@orkestrel/console": "^0.0.28",
+		"@orkestrel/contract": "^0.0.31",
+		"@orkestrel/emitter": "^0.0.23",
+		"@orkestrel/ndjson": "^0.0.25",
+		"@orkestrel/ollama": "^0.0.54",
+		"@orkestrel/process": "^0.0.27",
+		"@orkestrel/timeout": "^0.0.24",
+		"@orkestrel/tool": "^0.0.31"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.61.0",
-		"@orkestrel/agent": "^0.0.58",
-		"@orkestrel/guide": "^0.0.39",
-		"@orkestrel/mcp": "^0.0.50",
-		"@orkestrel/probe": "^0.0.37",
-		"@orkestrel/router": "^0.0.29",
-		"@orkestrel/scaffold": "^0.0.162",
-		"@orkestrel/server": "^0.0.35",
-		"@orkestrel/test": "^0.0.58",
-		"@types/node": "^26.6.11",
+		"@orkestrel/agent": "^0.0.59",
+		"@orkestrel/guide": "^0.0.40",
+		"@orkestrel/mcp": "^0.0.51",
+		"@orkestrel/probe": "^0.0.38",
+		"@orkestrel/router": "^0.0.30",
+		"@orkestrel/scaffold": "^0.0.163",
+		"@orkestrel/server": "^0.0.36",
+		"@orkestrel/test": "^0.0.59",
+		"@types/node": "^26.6.12",
 		"oxfmt": "^0.82.0",
 		"oxlint": "1.96.0",
 		"typescript": "^7.0.2",
@@ -123,7 +123,7 @@
 		"vitest": "^5.1.2"
 	},
 	"peerDependencies": {
-		"@orkestrel/agent": "^0.0.58"
+		"@orkestrel/agent": "^0.0.59"
 	},
 	"peerDependenciesMeta": {
 		"@orkestrel/agent": {
