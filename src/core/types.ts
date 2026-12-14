@@ -768,3 +768,90 @@ export interface StudyProgress {
 	readonly sealed: boolean
 	readonly trials: readonly StudyProgressTrial[]
 }
+
+/** Weights observations equally (`'observation'`) or averages each cluster equally (`'cluster'`). */
+export type StudyClusterUnit = 'observation' | 'cluster'
+
+/** Configures paired cluster-aware bootstrap intervals. */
+export interface StudyBootstrapOptions {
+	/** Optional cluster group identifier per observation; `undefined` entries form singleton clusters. Default: singleton clusters for every observation. */
+	readonly groups?: ReadonlyArray<string | undefined>
+	/** Number of bootstrap resamples. Default: `STUDY_BOOTSTRAP_RESAMPLES`. */
+	readonly resamples?: number
+	/** Confidence level strictly between `0` and `1`. Default: `STUDY_BOOTSTRAP_CONFIDENCE`. */
+	readonly confidence?: number
+	/** Unsigned 32-bit PRNG seed. Default: `STUDY_BOOTSTRAP_SEED`. */
+	readonly seed?: number
+	/** Aggregation weighting unit (`'observation'` or `'cluster'`). Default: `'observation'`. */
+	readonly unit?: StudyClusterUnit
+}
+
+/** Holds the frozen summary of a paired cluster-aware bootstrap comparison. */
+export interface StudyBootstrap {
+	/** Total paired observations evaluated across all clusters. */
+	readonly observations: number
+	/** Number of distinct clusters resampled. */
+	readonly clusters: number
+	/** Point estimate of the baseline mean under `unit`. */
+	readonly baseline: number
+	/** Point estimate of the candidate mean under `unit`. */
+	readonly candidate: number
+	/** Paired difference `candidate - baseline` under `unit`. */
+	readonly delta: number
+	/** Lower percentile confidence bound across bootstrap resamples. */
+	readonly lower: number
+	/** Upper percentile confidence bound across bootstrap resamples. */
+	readonly upper: number
+	/** Sample standard deviation (`n - 1` divisor) across bootstrap resamples. */
+	readonly deviation: number
+	/** Resolved confidence level in `(0, 1)`. */
+	readonly confidence: number
+	/** Resolved number of bootstrap resamples drawn. */
+	readonly resamples: number
+	/** Resolved unsigned 32-bit PRNG seed. */
+	readonly seed: number
+	/** Resolved aggregation weighting unit. */
+	readonly unit: StudyClusterUnit
+}
+
+/** Configures a paired sign-flip cluster permutation test. */
+export interface StudyPermutationOptions {
+	/** Optional cluster group identifier per observation; `undefined` entries form singleton clusters. Default: singleton clusters for every observation. */
+	readonly groups?: ReadonlyArray<string | undefined>
+	/** Number of random sign-flip draws. Default: `STUDY_PERMUTATION_DRAWS`. */
+	readonly draws?: number
+	/** Unsigned 32-bit PRNG seed. Default: `STUDY_PERMUTATION_SEED`. */
+	readonly seed?: number
+	/** Aggregation weighting unit (`'observation'` or `'cluster'`). Default: `'observation'`. */
+	readonly unit?: StudyClusterUnit
+}
+
+/** Holds one cluster's observation count and paired sums across observations in first-appearance order. */
+export interface StudyCluster {
+	/** Number of paired observations in this cluster. */
+	readonly observations: number
+	/** Sum of baseline observations in this cluster. */
+	readonly baseline: number
+	/** Sum of candidate observations in this cluster. */
+	readonly candidate: number
+	/** Sum of paired differences (`candidate - baseline`) in this cluster. */
+	readonly delta: number
+}
+
+/** Holds the frozen summary of a paired sign-flip cluster permutation test. */
+export interface StudyPermutation {
+	/** Total paired observations evaluated across all clusters. */
+	readonly observations: number
+	/** Number of distinct clusters flipped. */
+	readonly clusters: number
+	/** Observed paired difference `candidate - baseline` under `unit`. */
+	readonly delta: number
+	/** Two-sided randomization probability `(1 + hits) / (draws + 1)`. */
+	readonly probability: number
+	/** Resolved number of random sign-flip draws. */
+	readonly draws: number
+	/** Resolved unsigned 32-bit PRNG seed. */
+	readonly seed: number
+	/** Resolved aggregation weighting unit. */
+	readonly unit: StudyClusterUnit
+}

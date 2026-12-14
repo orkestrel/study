@@ -1,7 +1,9 @@
 import type {
 	StudyAllowance,
+	StudyBootstrapOptions,
 	StudyDaemon,
 	StudyCause,
+	StudyClusterUnit,
 	StudyDefinition,
 	StudyCriterion,
 	StudyErrorCode,
@@ -11,6 +13,7 @@ import type {
 	StudyLabelTally,
 	StudyGoal,
 	StudyLimit,
+	StudyPermutationOptions,
 	StudyProduct,
 	StudyProfile,
 	StudyRecord,
@@ -28,6 +31,7 @@ import type {
 } from './types.js'
 import type { Guard } from '@orkestrel/contract'
 import {
+	arrayOf,
 	holds,
 	canonicalStringify,
 	isArray,
@@ -37,12 +41,16 @@ import {
 	isNonEmptyString,
 	isNumber,
 	isRecord,
+	isSafeInteger,
 	isString,
 	literalOf,
+	optionalOf,
+	whereOf,
 } from '@orkestrel/contract'
 import { MAX_TIMEOUT_MS } from '@orkestrel/timeout'
 import {
 	STUDY_CAUSES,
+	STUDY_CLUSTER_UNITS,
 	STUDY_GOALS,
 	STUDY_LAYERS,
 	STUDY_NAME,
@@ -833,6 +841,122 @@ export function isStudyWager(value: unknown): value is StudyWager {
 			Math.abs(Math.log(wealth) - evidence) <= STUDY_WAGER_TOLERANCE &&
 			(observations > 0 || (events === 0 && wealth === 1 && evidence === 0 && !stopped)) &&
 			isBoolean(stopped)
+		)
+	})
+}
+
+/** Checks whether a value names a cluster aggregation unit (`'observation'` or `'cluster'`). */
+export const isStudyClusterUnit: Guard<StudyClusterUnit> = literalOf(STUDY_CLUSTER_UNITS)
+
+/**
+ * Checks whether a value is a dense array of optional non-empty cluster group identifiers without sparse holes.
+ * @param value - The candidate groups array.
+ * @returns True if every index `0..length-1` is an own property holding `undefined` or a non-empty string; false otherwise.
+ * @example
+ * ```ts
+ * isStudyGroups(['g1', undefined, 'g2']) // true
+ * ```
+ */
+export const isStudyGroups: Guard<ReadonlyArray<string | undefined>> = arrayOf(
+	optionalOf(isNonEmptyString),
+)
+
+/**
+ * Checks whether a value names a valid bootstrap resample count (safe integer at least `2`).
+ * @param value - The candidate resample count.
+ * @returns True if `value` is a safe integer greater than or equal to `2`; false otherwise.
+ * @example
+ * ```ts
+ * isStudyResamples(200) // true
+ * ```
+ */
+export const isStudyResamples: Guard<number> = whereOf(isSafeInteger, (value) => value >= 2)
+
+/**
+ * Checks whether a value names a valid permutation draw count (safe integer at least `1`).
+ * @param value - The candidate draw count.
+ * @returns True if `value` is a safe integer greater than or equal to `1`; false otherwise.
+ * @example
+ * ```ts
+ * isStudyDraws(500) // true
+ * ```
+ */
+export const isStudyDraws: Guard<number> = whereOf(isSafeInteger, (value) => value >= 1)
+
+/**
+ * Checks whether a value names a valid bootstrap confidence level strictly inside `(0, 1)`.
+ * @param value - The candidate confidence level.
+ * @returns True if `value` is a finite number strictly between `0` and `1`; false otherwise.
+ * @example
+ * ```ts
+ * isStudyConfidence(0.95) // true
+ * ```
+ */
+export const isStudyConfidence: Guard<number> = whereOf(
+	isFiniteNumber,
+	(value) => value > 0 && value < 1,
+)
+
+/**
+ * Checks whether a value names an unsigned 32-bit PRNG seed (`0..0xffffffff`).
+ * @param value - The candidate seed.
+ * @returns True if `value` is a safe integer from `0` to `0xffffffff`; false otherwise.
+ * @example
+ * ```ts
+ * isStudySeed(1) // true
+ * ```
+ */
+export const isStudySeed: Guard<number> = whereOf(
+	isSafeInteger,
+	(value) => value >= 0 && value <= 0xffffffff,
+)
+
+/**
+ * Checks whether a value configures paired cluster-aware bootstrap intervals.
+ * @param value - The candidate bootstrap configuration.
+ * @returns True if all present keys carry valid groups, resample count (`>= 2`), confidence in `(0, 1)`, 32-bit unsigned seed, and unit; false otherwise.
+ * @example
+ * ```ts
+ * isStudyBootstrapOptions({ resamples: 200, confidence: 0.95, unit: 'cluster' }) // true
+ * ```
+ */
+export function isStudyBootstrapOptions(value: unknown): value is StudyBootstrapOptions {
+	return holds(() => {
+		if (
+			!isRecord(value) ||
+			!matchesStudyKeys(value, [], ['groups', 'resamples', 'confidence', 'seed', 'unit'])
+		)
+			return false
+		const { groups, resamples, confidence, seed, unit } = value
+		return (
+			(groups === undefined || isStudyGroups(groups)) &&
+			(resamples === undefined || isStudyResamples(resamples)) &&
+			(confidence === undefined || isStudyConfidence(confidence)) &&
+			(seed === undefined || isStudySeed(seed)) &&
+			(unit === undefined || isStudyClusterUnit(unit))
+		)
+	})
+}
+
+/**
+ * Checks whether a value configures a paired sign-flip cluster permutation test.
+ * @param value - The candidate permutation configuration.
+ * @returns True if all present keys carry valid groups, positive draw count, 32-bit unsigned seed, and unit; false otherwise.
+ * @example
+ * ```ts
+ * isStudyPermutationOptions({ draws: 1000, seed: 1, unit: 'cluster' }) // true
+ * ```
+ */
+export function isStudyPermutationOptions(value: unknown): value is StudyPermutationOptions {
+	return holds(() => {
+		if (!isRecord(value) || !matchesStudyKeys(value, [], ['groups', 'draws', 'seed', 'unit']))
+			return false
+		const { groups, draws, seed, unit } = value
+		return (
+			(groups === undefined || isStudyGroups(groups)) &&
+			(draws === undefined || isStudyDraws(draws)) &&
+			(seed === undefined || isStudySeed(seed)) &&
+			(unit === undefined || isStudyClusterUnit(unit))
 		)
 	})
 }

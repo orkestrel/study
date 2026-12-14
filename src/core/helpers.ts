@@ -1,4 +1,7 @@
 import type {
+	StudyBootstrap,
+	StudyBootstrapOptions,
+	StudyCluster,
 	StudyDefinition,
 	StudyAssessment,
 	StudyCriterion,
@@ -6,6 +9,8 @@ import type {
 	StudyJudgment,
 	StudyLabelSheet,
 	StudyManifest,
+	StudyPermutation,
+	StudyPermutationOptions,
 	StudyProfile,
 	StudyRange,
 	StudyRubric,
@@ -19,25 +24,45 @@ import type {
 import type { JSONValue, OptionFault } from '@orkestrel/contract'
 import {
 	attempt,
+	defaultOption,
 	holds,
 	canonicalStringify,
 	isArray,
 	isBoolean,
 	isFiniteNumber,
+	isNonEmptyString,
 	isNumber,
 	isObject,
 	isRecord,
+	isSafeInteger,
 	isString,
+	optionalOption,
 	optionFaultToError,
+	resolveOptions,
+	seededRandom,
 } from '@orkestrel/contract'
-import { STUDY_WAGER_ALPHA, STUDY_WAGER_RATE } from './constants.js'
+import {
+	STUDY_BOOTSTRAP_CONFIDENCE,
+	STUDY_BOOTSTRAP_RESAMPLES,
+	STUDY_BOOTSTRAP_SEED,
+	STUDY_CLUSTER_UNIT,
+	STUDY_PERMUTATION_DRAWS,
+	STUDY_PERMUTATION_SEED,
+	STUDY_WAGER_ALPHA,
+	STUDY_WAGER_RATE,
+} from './constants.js'
 import { StudyError } from './errors.js'
 import {
+	isStudyClusterUnit,
+	isStudyConfidence,
 	isStudyDefinition,
+	isStudyDraws,
 	isStudyAssessment,
 	isStudyProfile,
+	isStudyResamples,
 	isStudyRubric,
 	isStudyScenario,
+	isStudySeed,
 	isStudyTimestamp,
 	isStudyWager,
 	isStudyWagerOptions,
@@ -648,5 +673,293 @@ export function advanceStudyWager(
 		wealth,
 		evidence,
 		stopped: wealth >= 1 / alpha,
+	})
+}
+
+/**
+ * Aggregates paired baseline and candidate observations by cluster in first-appearance order.
+ * @remarks
+ * Observations carrying matching non-empty group identifiers merge into one cluster, while
+ * `undefined` entries form independent singleton clusters without colliding with string identifiers.
+ * Refuses empty inputs, sparse holes, non-finite measurements, mismatched lengths, or invalid
+ * group entries with `StudyError('CONFIG', ...)`.
+ * @param baseline - Paired baseline finite measurements.
+ * @param candidate - Paired candidate finite measurements matching `baseline` in length.
+ * @param groups - Optional dense group identifier per observation.
+ * @returns Frozen cluster records in first-appearance order.
+ * @throws StudyError - Thrown with `CONFIG` when inputs or groups are invalid.
+ * @example
+ * ```ts
+ * import { aggregateStudyClusters } from '@orkestrel/study'
+ *
+ * aggregateStudyClusters([1, 2], [3, 4], ['a', 'a']).length // 1
+ * ```
+ */
+export function aggregateStudyClusters(
+	baseline: readonly number[],
+	candidate: readonly number[],
+	groups?: ReadonlyArray<string | undefined>,
+): readonly StudyCluster[] {
+	const baseLength = attempt(() => (isArray(baseline) ? baseline.length : undefined))
+	if (!baseLength.success || !isSafeInteger(baseLength.value) || baseLength.value <= 0) {
+		throw new StudyError('CONFIG', 'Study baseline scores must be a non-empty array')
+	}
+	const candLength = attempt(() => (isArray(candidate) ? candidate.length : undefined))
+	if (!candLength.success || !isSafeInteger(candLength.value) || candLength.value <= 0) {
+		throw new StudyError('CONFIG', 'Study candidate scores must be a non-empty array')
+	}
+	if (baseLength.value !== candLength.value) {
+		throw new StudyError(
+			'CONFIG',
+			`Baseline (${baseLength.value}) and candidate (${candLength.value}) lengths must match`,
+		)
+	}
+	if (groups !== undefined) {
+		const groupLength = attempt(() => (isArray(groups) ? groups.length : undefined))
+		if (!groupLength.success || groupLength.value !== baseLength.value) {
+			throw new StudyError(
+				'CONFIG',
+				groupLength.success && groupLength.value !== undefined
+					? `Study groups (${groupLength.value}) must match score length (${baseLength.value})`
+					: 'Study groups must be a dense array of optional non-empty strings',
+			)
+		}
+	}
+	const rows = Array.from({ length: baseLength.value }, (_, index) => {
+		const baseRead = attempt(() => (Object.hasOwn(baseline, index) ? baseline[index] : undefined))
+		const candRead = attempt(() => (Object.hasOwn(candidate, index) ? candidate[index] : undefined))
+		if (!baseRead.success || !isFiniteNumber(baseRead.value)) {
+			throw new StudyError(
+				'CONFIG',
+				`Study baseline scores must hold finite numbers at index ${index}`,
+			)
+		}
+		if (!candRead.success || !isFiniteNumber(candRead.value)) {
+			throw new StudyError(
+				'CONFIG',
+				`Study candidate scores must hold finite numbers at index ${index}`,
+			)
+		}
+		const groupRead = attempt(() =>
+			groups === undefined ? undefined : Object.hasOwn(groups, index) ? groups[index] : '',
+		)
+		if (
+			!groupRead.success ||
+			(groupRead.value !== undefined && !isNonEmptyString(groupRead.value))
+		) {
+			throw new StudyError(
+				'CONFIG',
+				'Study groups must be a dense array of optional non-empty strings',
+			)
+		}
+		const key: string | number = groupRead.value === undefined ? index : groupRead.value
+		return {
+			key,
+			baseline: baseRead.value,
+			candidate: candRead.value,
+		}
+	})
+	return Object.freeze(
+		[...Map.groupBy(rows, (row) => row.key).values()].map((members) =>
+			Object.freeze({
+				observations: members.length,
+				baseline: members.reduce((sum, entry) => sum + entry.baseline, 0),
+				candidate: members.reduce((sum, entry) => sum + entry.candidate, 0),
+				delta: members.reduce((sum, entry) => sum + (entry.candidate - entry.baseline), 0),
+			}),
+		),
+	)
+}
+
+/**
+ * Computes paired cluster-aware percentile bootstrap confidence intervals for candidate minus baseline scores.
+ * @remarks
+ * Observations share one resample when `groups[index]` holds the same non-empty string, while
+ * `undefined` entries form independent singleton clusters. When `unit` is `'observation'`, each
+ * cluster enters sums with weight equal to its observation count (matching pooled observation means);
+ * when `unit` is `'cluster'`, every cluster carries unit weight (equal mean of cluster means).
+ * `deviation` reports the sample standard deviation using the `resamples - 1` divisor.
+ * @param baseline - Paired baseline finite measurements.
+ * @param candidate - Paired candidate finite measurements matching `baseline` in length.
+ * @param options - Optional cluster grouping, resample count, confidence level, seed, and weighting unit.
+ * @returns The frozen paired bootstrap summary.
+ * @throws StudyError - Thrown with `CONFIG` when inputs or options are invalid.
+ * @example
+ * ```ts
+ * import { computeStudyBootstrap } from '@orkestrel/study'
+ *
+ * computeStudyBootstrap([0, 1, 0, 1], [1, 1, 1, 1], { resamples: 200, seed: 1 }).delta // 0.5
+ * ```
+ */
+export function computeStudyBootstrap(
+	baseline: readonly number[],
+	candidate: readonly number[],
+	options?: StudyBootstrapOptions,
+): StudyBootstrap {
+	const { groups, resamples, confidence, seed, unit } = resolveOptions(
+		options,
+		{
+			groups: optionalOption<ReadonlyArray<string | undefined>>(isArray),
+			resamples: defaultOption(isStudyResamples, STUDY_BOOTSTRAP_RESAMPLES),
+			confidence: defaultOption(isStudyConfidence, STUDY_BOOTSTRAP_CONFIDENCE),
+			seed: defaultOption(isStudySeed, STUDY_BOOTSTRAP_SEED),
+			unit: defaultOption(isStudyClusterUnit, STUDY_CLUSTER_UNIT),
+		},
+		{
+			door: 'computeStudyBootstrap',
+			refuse: refuseStudyOption,
+		},
+	)
+	const clusterList = aggregateStudyClusters(baseline, candidate, groups)
+	const observations = clusterList.reduce((sum, entry) => sum + entry.observations, 0)
+	const clusters = clusterList.length
+	const baseWeight = new Float64Array(clusters)
+	const candWeight = new Float64Array(clusters)
+	const diffWeight = new Float64Array(clusters)
+	const weight = new Float64Array(clusters)
+	let baseTotal = 0
+	let candTotal = 0
+	let diffTotal = 0
+	let totalWeight = 0
+	for (let cluster = 0; cluster < clusters; cluster += 1) {
+		const entry = clusterList[cluster]
+		if (entry === undefined) continue
+		const w = unit === 'observation' ? entry.observations : 1
+		const bw = unit === 'observation' ? entry.baseline : entry.baseline / entry.observations
+		const cw = unit === 'observation' ? entry.candidate : entry.candidate / entry.observations
+		const dw = unit === 'observation' ? entry.delta : entry.delta / entry.observations
+		weight[cluster] = w
+		baseWeight[cluster] = bw
+		candWeight[cluster] = cw
+		diffWeight[cluster] = dw
+		baseTotal += bw
+		candTotal += cw
+		diffTotal += dw
+		totalWeight += w
+	}
+	const baselineMean = baseTotal / totalWeight
+	const candidateMean = candTotal / totalWeight
+	const delta = diffTotal / totalWeight
+	const random = seededRandom(seed)
+	const allocation = attempt(() => new Float64Array(resamples))
+	if (!allocation.success) {
+		throw new StudyError(
+			'CONFIG',
+			`Study bootstrap resamples (${resamples}) exceeds allocatable buffer size`,
+		)
+	}
+	const draws = allocation.value
+	let drawSum = 0
+	for (let draw = 0; draw < resamples; draw += 1) {
+		let sumDifference = 0
+		let sumWeight = 0
+		for (let pick = 0; pick < clusters; pick += 1) {
+			const chosen = Math.floor(random() * clusters)
+			sumDifference += diffWeight[chosen] ?? 0
+			sumWeight += weight[chosen] ?? 0
+		}
+		const estimate = sumWeight > 0 ? sumDifference / sumWeight : 0
+		draws[draw] = estimate
+		drawSum += estimate
+	}
+	const drawList = Array.from(draws)
+	const alpha = 1 - confidence
+	const lower = computeStudyQuantile(drawList, alpha / 2) ?? delta
+	const upper = computeStudyQuantile(drawList, 1 - alpha / 2) ?? delta
+	const drawMean = drawSum / resamples
+	let varianceSum = 0
+	for (let draw = 0; draw < resamples; draw += 1) {
+		const offset = (draws[draw] ?? 0) - drawMean
+		varianceSum += offset * offset
+	}
+	const deviation = Math.sqrt(varianceSum / (resamples - 1))
+	return Object.freeze({
+		observations,
+		clusters,
+		baseline: baselineMean,
+		candidate: candidateMean,
+		delta,
+		lower,
+		upper,
+		deviation,
+		confidence,
+		resamples,
+		seed,
+		unit,
+	})
+}
+
+/**
+ * Runs a two-sided paired sign-flip cluster permutation test for candidate minus baseline scores.
+ * @remarks
+ * Uses `(1 + hits) / (draws + 1)` over paired cluster differences weighted by `unit`. Sign flips
+ * accumulate in identical cluster order to the observed `delta`, so an all-positive draw counts as
+ * a tie and `delta === 0` yields `probability === 1` directly from the formula.
+ * @param baseline - Paired baseline finite measurements.
+ * @param candidate - Paired candidate finite measurements matching `baseline` in length.
+ * @param options - Optional cluster grouping, draw count, seed, and weighting unit.
+ * @returns The frozen paired permutation summary.
+ * @throws StudyError - Thrown with `CONFIG` when inputs or options are invalid.
+ * @example
+ * ```ts
+ * import { computeStudyPermutation } from '@orkestrel/study'
+ *
+ * computeStudyPermutation([1, 2], [1, 2], { draws: 100, seed: 1 }).probability // 1
+ * ```
+ */
+export function computeStudyPermutation(
+	baseline: readonly number[],
+	candidate: readonly number[],
+	options?: StudyPermutationOptions,
+): StudyPermutation {
+	const { groups, draws, seed, unit } = resolveOptions(
+		options,
+		{
+			groups: optionalOption<ReadonlyArray<string | undefined>>(isArray),
+			draws: defaultOption(isStudyDraws, STUDY_PERMUTATION_DRAWS),
+			seed: defaultOption(isStudySeed, STUDY_PERMUTATION_SEED),
+			unit: defaultOption(isStudyClusterUnit, STUDY_CLUSTER_UNIT),
+		},
+		{
+			door: 'computeStudyPermutation',
+			refuse: refuseStudyOption,
+		},
+	)
+	const clusterList = aggregateStudyClusters(baseline, candidate, groups)
+	const observations = clusterList.reduce((sum, entry) => sum + entry.observations, 0)
+	const clusters = clusterList.length
+	const diffWeight = new Float64Array(clusters)
+	let diffTotal = 0
+	let totalWeight = 0
+	for (let cluster = 0; cluster < clusters; cluster += 1) {
+		const entry = clusterList[cluster]
+		if (entry === undefined) continue
+		const w = unit === 'observation' ? entry.observations : 1
+		const dw = unit === 'observation' ? entry.delta : entry.delta / entry.observations
+		diffWeight[cluster] = dw
+		diffTotal += dw
+		totalWeight += w
+	}
+	const delta = diffTotal / totalWeight
+	const observedMagnitude = Math.abs(delta)
+	const random = seededRandom(seed)
+	let extreme = 0
+	for (let draw = 0; draw < draws; draw += 1) {
+		let signedSum = 0
+		for (let cluster = 0; cluster < clusters; cluster += 1) {
+			const sign = random() < 0.5 ? -1 : 1
+			signedSum += sign * (diffWeight[cluster] ?? 0)
+		}
+		if (Math.abs(signedSum / totalWeight) >= observedMagnitude) extreme += 1
+	}
+	const probability = (1 + extreme) / (draws + 1)
+	return Object.freeze({
+		observations,
+		clusters,
+		delta,
+		probability,
+		draws,
+		seed,
+		unit,
 	})
 }

@@ -1,7 +1,18 @@
-import { StudyError } from '@src/core'
-import { canonicalStringify, holds, isError, parseJSON } from '@orkestrel/contract'
+import type { StudySetEntry } from './types.js'
+import { matchesStudyKeys, StudyError } from '@src/core'
+import {
+	attempt,
+	canonicalStringify,
+	holds,
+	isArray,
+	isError,
+	isRecord,
+	isSafeInteger,
+	parseJSON,
+} from '@orkestrel/contract'
 import { createHash } from 'node:crypto'
 import { isAbsolute, relative, sep } from 'node:path'
+import { isStudySetEntry } from './validators.js'
 
 /** Reports whether a caught value is a Node error carrying the given system code.
  * @remarks Requires an `Error` from this realm. Structured cloning, such as a worker's `postMessage`,
@@ -91,4 +102,49 @@ export function encodeStudyJSON(value: unknown): Uint8Array {
  */
 export function decodeStudyJSON(bytes: Uint8Array): unknown {
 	return parseJSON(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+}
+
+/**
+ * Computes a deterministic order-independent SHA-256 digest over portable relative file paths and exact bytes.
+ * @remarks
+ * Validates and snapshots every entry once, refuses duplicate paths, empty sets, traversal segments,
+ * control characters, and lone surrogates with `StudyError('CONFIG')`, then hashes
+ * `${path}\n${sha256(bytes)}\n` in UTF-16 code-unit path order.
+ * @param entries - Non-empty list of portable file entries.
+ * @returns The lowercase hexadecimal SHA-256 set digest.
+ * @throws StudyError - Thrown with `CONFIG` when entries are empty, malformed, or duplicate a path.
+ * @example
+ * ```ts
+ * import { computeStudySetDigest } from '@orkestrel/study/server'
+ *
+ * computeStudySetDigest([{ path: 'a.json', bytes: '{}\n' }]).length // 64
+ * ```
+ */
+export function computeStudySetDigest(entries: readonly StudySetEntry[]): string {
+	const entryLength = attempt(() => (isArray(entries) ? entries.length : undefined))
+	if (!entryLength.success || !isSafeInteger(entryLength.value) || entryLength.value <= 0) {
+		throw new StudyError('CONFIG', 'Study set digest requires a non-empty entry list')
+	}
+	const copied = Array.from({ length: entryLength.value }, (_, index) => {
+		const read = attempt(() => {
+			if (!Object.hasOwn(entries, index)) return undefined
+			const raw = entries[index]
+			return isRecord(raw) && matchesStudyKeys(raw, ['path', 'bytes'])
+				? { path: raw.path, bytes: raw.bytes }
+				: undefined
+		})
+		const candidate = read.success ? read.value : undefined
+		if (!isStudySetEntry(candidate)) {
+			throw new StudyError('CONFIG', `Study set entry at index ${index} is invalid`)
+		}
+		return candidate
+	})
+	if (new Set(copied.map((entry) => entry.path)).size !== copied.length) {
+		throw new StudyError('CONFIG', 'Study set entries cannot contain duplicate paths')
+	}
+	const payload = copied
+		.toSorted((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
+		.map((entry) => `${entry.path}\n${hashStudyBytes(entry.bytes)}\n`)
+		.join('')
+	return createHash('sha256').update(payload).digest('hex')
 }

@@ -11,7 +11,10 @@ import {
 import { describe, expect, it } from 'vitest'
 import {
 	scanStudyJSONFaults,
+	aggregateStudyClusters,
 	buildStudySchedule,
+	computeStudyBootstrap,
+	computeStudyPermutation,
 	computeStudyQuantile,
 	computeStudyScores,
 	filterStudyCriteria,
@@ -820,5 +823,352 @@ describe('refuseStudyOption', () => {
 		})
 		expect(error.code).toBe('CONFIG')
 		expect(error.message).toContain('bytes')
+	})
+})
+
+describe('cluster bootstrap and permutation helpers', () => {
+	it('aggregates clusters in first-appearance order without colliding undefined singletons against string ids', () => {
+		const clusters = aggregateStudyClusters(
+			[1, 2, 3, 4],
+			[2, 4, 6, 8],
+			[undefined, '0', 'r:0', '0'],
+		)
+		expect(clusters).toHaveLength(3)
+		expect(clusters[0]).toEqual({ observations: 1, baseline: 1, candidate: 2, delta: 1 })
+		expect(clusters[1]).toEqual({ observations: 2, baseline: 6, candidate: 12, delta: 6 })
+		expect(clusters[2]).toEqual({ observations: 1, baseline: 3, candidate: 6, delta: 3 })
+		expect(Object.isFrozen(clusters)).toBe(true)
+		expect(Object.isFrozen(clusters[0])).toBe(true)
+	})
+
+	it('distinguishes observation and cluster weighting on unbalanced clusters deterministically', () => {
+		const baseline = [0, 0, 0, 0, 1]
+		const candidate = [1, 1, 1, 1, 1]
+		const groups = ['a', 'a', 'a', 'a', 'b']
+		const obs = computeStudyBootstrap(baseline, candidate, {
+			groups,
+			resamples: 200,
+			confidence: 0.9,
+			seed: 7,
+			unit: 'observation',
+		})
+		const cluster = computeStudyBootstrap(baseline, candidate, {
+			groups,
+			resamples: 200,
+			confidence: 0.9,
+			seed: 7,
+			unit: 'cluster',
+		})
+		expect(obs).toEqual(
+			computeStudyBootstrap(baseline, candidate, {
+				groups,
+				resamples: 200,
+				confidence: 0.9,
+				seed: 7,
+			}),
+		)
+		expect(obs.observations).toBe(5)
+		expect(obs.clusters).toBe(2)
+		expect(obs.baseline).toBeCloseTo(0.2, 12)
+		expect(obs.candidate).toBeCloseTo(1, 12)
+		expect(obs.delta).toBeCloseTo(0.8, 12)
+		expect(obs.lower).toBe(0)
+		expect(obs.upper).toBe(1)
+		expect(obs.deviation).toBeCloseTo(0.4075653907518315, 12)
+		expect(cluster.baseline).toBeCloseTo(0.5, 12)
+		expect(cluster.candidate).toBeCloseTo(1, 12)
+		expect(cluster.delta).toBeCloseTo(0.5, 12)
+		expect(cluster.lower).toBe(0)
+		expect(cluster.upper).toBe(1)
+		expect(cluster.deviation).toBeCloseTo(0.35722970946805843, 12)
+		const four = computeStudyBootstrap(baseline, candidate, {
+			groups,
+			resamples: 4,
+			confidence: 0.5,
+			seed: 7,
+			unit: 'observation',
+		})
+		expect(four.lower).toBeCloseTo(0.6, 12)
+		expect(four.upper).toBe(1)
+		expect(four.deviation).toBeCloseTo(Math.sqrt(0.68 / 3), 12)
+		expect(Object.isFrozen(obs)).toBe(true)
+		expect(Object.isFrozen(baseline)).toBe(false)
+	})
+
+	it('evaluates paired sign-flip cluster permutations and keeps delta === 0 at probability 1', () => {
+		const flat = computeStudyPermutation([1, 2, 3], [1, 2, 3], { draws: 50, seed: 3 })
+		expect(flat).toEqual({
+			observations: 3,
+			clusters: 3,
+			delta: 0,
+			probability: 1,
+			draws: 50,
+			seed: 3,
+			unit: 'observation',
+		})
+		const singleCluster = computeStudyPermutation([0, 0], [3, 5], {
+			groups: ['only', 'only'],
+			draws: 50,
+			seed: 1,
+		})
+		expect(singleCluster.clusters).toBe(1)
+		expect(singleCluster.delta).toBe(4)
+		expect(singleCluster.probability).toBe(1)
+		const groups = ['c1', 'c1', 'c1', 'c2', 'c3', 'c4']
+		const permObs = computeStudyPermutation([0, 0, 0, 0, 0, 0], [1, 1, 1, 0.2, 0.2, 0.2], {
+			groups,
+			draws: 500,
+			seed: 11,
+			unit: 'observation',
+		})
+		const permCluster = computeStudyPermutation([0, 0, 0, 0, 0, 0], [1, 1, 1, 0.2, 0.2, 0.2], {
+			groups,
+			draws: 500,
+			seed: 11,
+			unit: 'cluster',
+		})
+		expect(permObs.clusters).toBe(4)
+		expect(permObs.delta).toBeCloseTo(0.6, 12)
+		expect(permCluster.delta).toBeCloseTo(0.4, 12)
+		expect(permObs.probability).toBeCloseTo(67 / 501, 12)
+		expect(permCluster.probability).toBeCloseTo(67 / 501, 12)
+		expect(Object.isFrozen(permCluster)).toBe(true)
+	})
+
+	it('snapshots each groups element strictly once inside CONFIG error boundary', () => {
+		const getterReads = createRecorder<readonly []>()
+		const flippingGroups: Array<string | undefined> = []
+		Object.defineProperty(flippingGroups, 0, {
+			enumerable: true,
+			get() {
+				getterReads.handler()
+				return getterReads.calls.length === 1 ? 'a' : 'other'
+			},
+		})
+		Object.defineProperty(flippingGroups, 1, {
+			enumerable: true,
+			get() {
+				return 'a'
+			},
+		})
+		const clusters = aggregateStudyClusters([0, 2], [2, 4], flippingGroups)
+		expect(getterReads.calls).toHaveLength(1)
+		expect(clusters).toHaveLength(1)
+		const bootReads = createRecorder<readonly []>()
+		const bootGroups: Array<string | undefined> = ['only', undefined]
+		Object.defineProperty(bootGroups, 1, {
+			enumerable: true,
+			get() {
+				bootReads.handler()
+				return 'only'
+			},
+		})
+		const boot = computeStudyBootstrap([0, 2], [2, 4], {
+			groups: bootGroups,
+			resamples: 4,
+			seed: 1,
+		})
+		expect(bootReads.calls).toHaveLength(1)
+		expect(boot.clusters).toBe(1)
+		const permReads = createRecorder<readonly []>()
+		const permGroups: Array<string | undefined> = ['only', undefined]
+		Object.defineProperty(permGroups, 1, {
+			enumerable: true,
+			get() {
+				permReads.handler()
+				return 'only'
+			},
+		})
+		const perm = computeStudyPermutation([0, 2], [2, 4], {
+			groups: permGroups,
+			draws: 4,
+			seed: 1,
+		})
+		expect(permReads.calls).toHaveLength(1)
+		expect(perm.clusters).toBe(1)
+		const throwingGroups: Array<string | undefined> = []
+		Object.defineProperty(throwingGroups, 0, {
+			enumerable: true,
+			get() {
+				throw new Error('hostile group')
+			},
+		})
+		expect(() => aggregateStudyClusters([0], [1], throwingGroups)).toThrow(StudyError)
+		expect(() => aggregateStudyClusters([0], [1], throwingGroups)).toThrow(
+			expect.objectContaining({ code: 'CONFIG' }),
+		)
+		const throwingLength = new Proxy([0, 1], {
+			get(target, prop, receiver) {
+				if (prop === 'length') throw new Error('hostile length')
+				return Reflect.get(target, prop, receiver)
+			},
+		})
+		const throwingDescriptor = new Proxy([0, 1], {
+			getOwnPropertyDescriptor() {
+				throw new Error('hostile descriptor')
+			},
+		})
+		for (const hostilePair of [
+			[throwingLength, [1, 2]],
+			[[0, 1], throwingLength],
+			[throwingDescriptor, [1, 2]],
+			[[0, 1], throwingDescriptor],
+		] as const) {
+			expect(() => aggregateStudyClusters(hostilePair[0], hostilePair[1])).toThrow(StudyError)
+			expect(() => aggregateStudyClusters(hostilePair[0], hostilePair[1])).toThrow(
+				expect.objectContaining({ code: 'CONFIG' }),
+			)
+		}
+		expect(() =>
+			Reflect.apply(aggregateStudyClusters, undefined, [[0, 1], [1, 2], throwingLength]),
+		).toThrow(expect.objectContaining({ code: 'CONFIG' }))
+		const lengthReads = createRecorder<readonly []>()
+		const driftingLength = new Proxy([0, 1], {
+			get(target, prop, receiver) {
+				if (prop === 'length') {
+					lengthReads.handler()
+					return lengthReads.calls.length === 1 ? 2 : 99
+				}
+				return Reflect.get(target, prop, receiver)
+			},
+		})
+		expect(
+			computeStudyBootstrap(driftingLength, [1, 3], { resamples: 4, seed: 1 }).observations,
+		).toBe(2)
+		expect(lengthReads.calls).toHaveLength(1)
+		const candLengthReads = createRecorder<readonly []>()
+		const driftingCandidate = new Proxy([1, 3], {
+			get(target, prop, receiver) {
+				if (prop === 'length') {
+					candLengthReads.handler()
+					return candLengthReads.calls.length === 1 ? 2 : 99
+				}
+				return Reflect.get(target, prop, receiver)
+			},
+		})
+		const groupLengthReads = createRecorder<readonly []>()
+		const driftingGroups = new Proxy(['g', 'g'], {
+			get(target, prop, receiver) {
+				if (prop === 'length') {
+					groupLengthReads.handler()
+					return groupLengthReads.calls.length === 1 ? 2 : 99
+				}
+				return Reflect.get(target, prop, receiver)
+			},
+		})
+		const driftedBootstrap = computeStudyBootstrap([0, 1], driftingCandidate, {
+			groups: driftingGroups,
+			resamples: 4,
+			seed: 1,
+		})
+		expect(driftedBootstrap.observations).toBe(2)
+		expect(driftedBootstrap.clusters).toBe(1)
+		expect(candLengthReads.calls).toHaveLength(1)
+		expect(groupLengthReads.calls).toHaveLength(1)
+		const permLengthReads = createRecorder<readonly []>()
+		const driftingPermLength = new Proxy([0, 1], {
+			get(target, prop, receiver) {
+				if (prop === 'length') {
+					permLengthReads.handler()
+					return permLengthReads.calls.length === 1 ? 2 : 99
+				}
+				return Reflect.get(target, prop, receiver)
+			},
+		})
+		expect(
+			computeStudyPermutation(driftingPermLength, [1, 3], { draws: 4, seed: 1 }).observations,
+		).toBe(2)
+		expect(permLengthReads.calls).toHaveLength(1)
+		const permCandLengthReads = createRecorder<readonly []>()
+		const driftingPermCandidate = new Proxy([1, 3], {
+			get(target, prop, receiver) {
+				if (prop === 'length') {
+					permCandLengthReads.handler()
+					return permCandLengthReads.calls.length === 1 ? 2 : 99
+				}
+				return Reflect.get(target, prop, receiver)
+			},
+		})
+		const permGroupLengthReads = createRecorder<readonly []>()
+		const driftingPermGroups = new Proxy(['g', 'g'], {
+			get(target, prop, receiver) {
+				if (prop === 'length') {
+					permGroupLengthReads.handler()
+					return permGroupLengthReads.calls.length === 1 ? 2 : 99
+				}
+				return Reflect.get(target, prop, receiver)
+			},
+		})
+		const driftedPerm = computeStudyPermutation([0, 1], driftingPermCandidate, {
+			groups: driftingPermGroups,
+			draws: 4,
+			seed: 1,
+		})
+		expect(driftedPerm.observations).toBe(2)
+		expect(driftedPerm.clusters).toBe(1)
+		expect(permCandLengthReads.calls).toHaveLength(1)
+		expect(permGroupLengthReads.calls).toHaveLength(1)
+	})
+
+	it('refuses invalid score vectors, holes, mismatched groups, and invalid options with CONFIG', () => {
+		const sparse: number[] = []
+		sparse[1] = 1
+		const sparseGroups: Array<string | undefined> = []
+		sparseGroups[1] = 'g'
+		const badAggregates: Array<
+			[readonly number[], readonly number[], ReadonlyArray<string | undefined>?]
+		> = [
+			[[], []],
+			[[1], [1, 2]],
+			[sparse, [1, 2]],
+			[
+				[1, Number.NaN],
+				[1, 2],
+			],
+			[
+				[1, 2],
+				[1, Number.POSITIVE_INFINITY],
+			],
+			[[1, 2], [1, 2], ['a']],
+			[
+				[1, 2],
+				[1, 2],
+				['a', ''],
+			],
+			[[1, 2], [1, 2], sparseGroups],
+		]
+		for (const [b, c, g] of badAggregates) {
+			expect(() => aggregateStudyClusters(b, c, g)).toThrow(StudyError)
+			expect(() => aggregateStudyClusters(b, c, g)).toThrow(
+				expect.objectContaining({ code: 'CONFIG' }),
+			)
+		}
+		for (const badOpts of [
+			{ resamples: 1 },
+			{ resamples: 2.5 },
+			{ resamples: 2 ** 40 },
+			{ confidence: 0 },
+			{ confidence: 1 },
+			{ seed: -1 },
+			{ seed: 0x1_0000_0000 },
+			{ unit: 'invalid' },
+			{ extra: true },
+		]) {
+			expect(() =>
+				Reflect.apply(computeStudyBootstrap, undefined, [[1, 2], [2, 3], badOpts]),
+			).toThrow(expect.objectContaining({ code: 'CONFIG' }))
+		}
+		for (const badOpts of [
+			{ draws: 0 },
+			{ draws: 1.5 },
+			{ seed: -1 },
+			{ seed: 0x1_0000_0000 },
+			{ unit: 'invalid' },
+			{ extra: true },
+		]) {
+			expect(() =>
+				Reflect.apply(computeStudyPermutation, undefined, [[1, 2], [2, 3], badOpts]),
+			).toThrow(expect.objectContaining({ code: 'CONFIG' }))
+		}
 	})
 })

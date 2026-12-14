@@ -1,7 +1,10 @@
+import { StudyError } from '../../../src/core/errors.js'
+import { createRecorder } from '@orkestrel/test'
 import { createScratch } from '@orkestrel/test/server'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+	computeStudySetDigest,
 	containsArtifact,
 	decodeStudyJSON,
 	encodeStudyJSON,
@@ -70,5 +73,79 @@ describe('server environment helpers', () => {
 		} finally {
 			scratch.destroy()
 		}
+	})
+
+	it('computes order-independent SHA-256 set digests matching pinned vectors and refuses invalid sets', () => {
+		expect(
+			computeStudySetDigest([
+				{ path: 'b.json', bytes: new TextEncoder().encode('[]\n') },
+				{ path: 'a.json', bytes: '{}\n' },
+			]),
+		).toBe('99a7bb4b6d34256d53858091590777e5c75616857dc04629e2ed6e30dd90e55a')
+		expect(
+			computeStudySetDigest([
+				{ path: 'a.json', bytes: '1' },
+				{ path: 'Z.json', bytes: '2' },
+			]),
+		).toBe('0f814f91c4bc613048fbeda352739325140af5ff9882b1aeddbb1228106c2656')
+		const sparse: Array<{ readonly path: string; readonly bytes: string }> = []
+		sparse.length = 1
+		const throwing = Object.defineProperty({ bytes: 'x' }, 'path', {
+			enumerable: true,
+			get: () => {
+				throw new Error('boom')
+			},
+		})
+		for (const bad of [
+			[],
+			sparse,
+			[throwing],
+			[
+				{ path: 'a.json', bytes: '1' },
+				{ path: 'a.json', bytes: '2' },
+			],
+			[{ path: '../escape.json', bytes: '1' }],
+			[{ path: 'bad\ud800.json', bytes: '1' }],
+			[{ path: 'a.json', bytes: Object.setPrototypeOf({}, Uint8Array.prototype) }],
+		]) {
+			expect(() => Reflect.apply(computeStudySetDigest, undefined, [bad])).toThrow(StudyError)
+			expect(() => Reflect.apply(computeStudySetDigest, undefined, [bad])).toThrow(
+				expect.objectContaining({ code: 'CONFIG' }),
+			)
+		}
+		expect(() => Reflect.apply(computeStudySetDigest, undefined, [throwing])).toThrow(StudyError)
+		const throwingLength = new Proxy([{ path: 'a.json', bytes: '1' }], {
+			get(target, prop, receiver) {
+				if (prop === 'length') throw new Error('hostile length')
+				return Reflect.get(target, prop, receiver)
+			},
+		})
+		const throwingDescriptor = new Proxy([{ path: 'a.json', bytes: '1' }], {
+			getOwnPropertyDescriptor() {
+				throw new Error('hostile descriptor')
+			},
+		})
+		for (const hostileSet of [throwingLength, throwingDescriptor]) {
+			expect(() => Reflect.apply(computeStudySetDigest, undefined, [hostileSet])).toThrow(
+				StudyError,
+			)
+			expect(() => Reflect.apply(computeStudySetDigest, undefined, [hostileSet])).toThrow(
+				expect.objectContaining({ code: 'CONFIG' }),
+			)
+		}
+		const setLengthReads = createRecorder<readonly []>()
+		const driftingEntries = new Proxy([{ path: 'a.json', bytes: '{}\n' }], {
+			get(target, prop, receiver) {
+				if (prop === 'length') {
+					setLengthReads.handler()
+					return setLengthReads.calls.length === 1 ? 1 : 99
+				}
+				return Reflect.get(target, prop, receiver)
+			},
+		})
+		expect(computeStudySetDigest(driftingEntries)).toBe(
+			computeStudySetDigest([{ path: 'a.json', bytes: '{}\n' }]),
+		)
+		expect(setLengthReads.calls).toHaveLength(1)
 	})
 })

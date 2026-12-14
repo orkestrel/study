@@ -1,4 +1,11 @@
-import type { StudyCause, StudyLayer, StudyRole, StudyVerdict, StudyWager } from './types.js'
+import type {
+	StudyCause,
+	StudyClusterUnit,
+	StudyLayer,
+	StudyRole,
+	StudyVerdict,
+	StudyWager,
+} from './types.js'
 
 /**
  * Keys the own self-identity every study error stamps on itself.
@@ -71,3 +78,27 @@ export const STUDY_WAGER_START: StudyWager = Object.freeze({
 	evidence: 0,
 	stopped: false,
 })
+
+/** Lists every cluster aggregation unit for bootstrap and permutation helpers. */
+export const STUDY_CLUSTER_UNITS: readonly StudyClusterUnit[] = Object.freeze([
+	'observation',
+	'cluster',
+])
+
+/** Sets the default cluster aggregation unit for bootstrap and permutation helpers. */
+export const STUDY_CLUSTER_UNIT: StudyClusterUnit = 'observation'
+
+/** Sets the default resample count for {@link computeStudyBootstrap}. */
+export const STUDY_BOOTSTRAP_RESAMPLES = 10_000
+
+/** Sets the default confidence level for {@link computeStudyBootstrap}. */
+export const STUDY_BOOTSTRAP_CONFIDENCE = 0.95
+
+/** Sets the default unsigned 32-bit seed for {@link computeStudyBootstrap}. */
+export const STUDY_BOOTSTRAP_SEED = 1
+
+/** Sets the default sign-flip draw count for {@link computeStudyPermutation}. */
+export const STUDY_PERMUTATION_DRAWS = 10_000
+
+/** Sets the default unsigned 32-bit seed for {@link computeStudyPermutation}. */
+export const STUDY_PERMUTATION_SEED = 1

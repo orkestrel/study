@@ -1,3 +1,4 @@
+import { createRecorder } from '@orkestrel/test'
 import {
 	STUDY_INVALID_STOPS,
 	STUDY_FINITE_MEASUREMENTS,
@@ -5,9 +6,21 @@ import {
 	STUDY_RECORD_FIELDS,
 	STUDY_RECORD_INVALID_LIMITS,
 } from '../../setupStudy.js'
-import { STUDY_LAYERS, STUDY_WAGER_START } from '../../../src/core/constants.js'
 import {
+	STUDY_CLUSTER_UNITS,
+	STUDY_LAYERS,
+	STUDY_WAGER_START,
+} from '../../../src/core/constants.js'
+import {
+	isStudyBootstrapOptions,
+	isStudyClusterUnit,
+	isStudyConfidence,
+	isStudyDraws,
+	isStudyGroups,
 	isStudyLayer,
+	isStudyPermutationOptions,
+	isStudyResamples,
+	isStudySeed,
 	isStudySeriesBudget,
 	isStudyStop,
 	isStudyWager,
@@ -628,5 +641,93 @@ describe('Study wager and series budget validators', () => {
 			{ extra: 1 },
 		]
 		for (const candidate of invalid) expect(isStudySeriesBudget(candidate)).toBe(false)
+	})
+
+	it('validates cluster units, dense groups, and bootstrap/permutation option shapes without throwing', () => {
+		for (const unit of STUDY_CLUSTER_UNITS) expect(isStudyClusterUnit(unit)).toBe(true)
+		expect(isStudyClusterUnit('invalid')).toBe(false)
+		expect(isStudyResamples(2)).toBe(true)
+		expect(isStudyResamples(1)).toBe(false)
+		expect(isStudyResamples(2.5)).toBe(false)
+		expect(isStudyDraws(1)).toBe(true)
+		expect(isStudyDraws(0)).toBe(false)
+		expect(isStudyDraws(1.5)).toBe(false)
+		expect(isStudyConfidence(0.95)).toBe(true)
+		expect(isStudyConfidence(0)).toBe(false)
+		expect(isStudyConfidence(1)).toBe(false)
+		expect(isStudySeed(0)).toBe(true)
+		expect(isStudySeed(0xffffffff)).toBe(true)
+		expect(isStudySeed(-1)).toBe(false)
+		expect(isStudySeed(0x1_0000_0000)).toBe(false)
+		expect(isStudyGroups([])).toBe(true)
+		expect(isStudyGroups(['g1', undefined, 'g2'])).toBe(true)
+		expect(isStudyGroups([''])).toBe(false)
+		const sparse: Array<string | undefined> = []
+		sparse.length = 2
+		expect(isStudyGroups(sparse)).toBe(false)
+		const groupReads = createRecorder<readonly []>()
+		const countedGroups: Array<string | undefined> = []
+		Object.defineProperty(countedGroups, 0, {
+			enumerable: true,
+			get() {
+				groupReads.handler()
+				return 'g1'
+			},
+		})
+		expect(isStudyGroups(countedGroups)).toBe(true)
+		expect(groupReads.calls).toHaveLength(1)
+		const throwingGroups: Array<string | undefined> = []
+		Object.defineProperty(throwingGroups, 0, {
+			enumerable: true,
+			get() {
+				throw new Error('throwing group')
+			},
+		})
+		expect(isStudyGroups(throwingGroups)).toBe(false)
+		expect(isStudyBootstrapOptions({})).toBe(true)
+		expect(
+			isStudyBootstrapOptions({
+				groups: ['a', undefined],
+				resamples: 2,
+				confidence: 0.9,
+				seed: 0,
+				unit: 'observation',
+			}),
+		).toBe(true)
+		for (const bad of [
+			null,
+			[],
+			{ resamples: 1 },
+			{ confidence: 0 },
+			{ confidence: 1 },
+			{ seed: -1 },
+			{ seed: 0x1_0000_0000 },
+			{ unit: 'other' },
+			{ groups: [''] },
+			{ extra: 1 },
+		])
+			expect(isStudyBootstrapOptions(bad)).toBe(false)
+		expect(isStudyPermutationOptions({})).toBe(true)
+		expect(
+			isStudyPermutationOptions({
+				groups: ['a', 'b'],
+				draws: 1,
+				seed: 0xffffffff,
+				unit: 'cluster',
+			}),
+		).toBe(true)
+		for (const bad of [null, [], { draws: 0 }, { seed: -1 }, { unit: 'other' }, { extra: 1 }])
+			expect(isStudyPermutationOptions(bad)).toBe(false)
+		const hostile = new Proxy(
+			{},
+			{
+				ownKeys() {
+					throw new Error('hostile')
+				},
+			},
+		)
+		expect(isStudyBootstrapOptions(hostile)).toBe(false)
+		expect(isStudyPermutationOptions(hostile)).toBe(false)
+		expect(isStudyGroups(hostile)).toBe(false)
 	})
 })
