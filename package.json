@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/study",
-	"version": "0.0.43",
+	"version": "0.0.44",
 	"description": "Runs declared comparative studies with admitted requests, sealed execution custody, and independent grading. Part of the @orkestrel line.",
 	"keywords": [
 		"agent",
@@ -107,14 +107,14 @@
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.61.0",
-		"@orkestrel/agent": "^0.0.61",
+		"@orkestrel/agent": "^0.0.64",
 		"@orkestrel/guide": "^0.0.40",
 		"@orkestrel/mcp": "^0.0.51",
 		"@orkestrel/probe": "^0.0.38",
 		"@orkestrel/router": "^0.0.30",
 		"@orkestrel/scaffold": "^0.0.166",
 		"@orkestrel/server": "^0.0.36",
-		"@orkestrel/test": "^0.0.60",
+		"@orkestrel/test": "^0.0.62",
 		"@types/node": "^26.6.12",
 		"oxfmt": "^0.83.0",
 		"oxlint": "1.96.0",
@@ -123,7 +123,7 @@
 		"vitest": "^5.1.2"
 	},
 	"peerDependencies": {
-		"@orkestrel/agent": "^0.0.61"
+		"@orkestrel/agent": "^0.0.64"
 	},
 	"peerDependenciesMeta": {
 		"@orkestrel/agent": {
