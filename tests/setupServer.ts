@@ -141,7 +141,13 @@ import {
 	writeDistributionProject,
 } from './setupDistribution.js'
 import { createScratch, destroyScratch, isRunning, readInventory } from '@orkestrel/test/server'
-import { createTeardown, requireValue, waitForCondition, waitForEvent } from '@orkestrel/test'
+import {
+	createTeardown,
+	requireValue,
+	resolveRoot,
+	waitForCondition,
+	waitForEvent,
+} from '@orkestrel/test'
 import { fork, spawn, spawnSync } from 'node:child_process'
 import {
 	appendFileSync,
@@ -6342,7 +6348,7 @@ export const STUDY_PARTICIPLES_ALLOWED: ReadonlySet<string> = new Set(
 )
 
 /** Names the workspace root the name guard reads from. */
-export const WORKSPACE_ROOT = fileURLToPath(new URL('../', import.meta.url))
+export const WORKSPACE_ROOT = fileURLToPath(resolveRoot(import.meta))
 
 export const STUDY_BLANK_PATTERN = new RegExp(
 	[

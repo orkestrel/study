@@ -1,5 +1,5 @@
 import type { TLACase } from '@orkestrel/test'
-import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import * as tla from 'tla'
 import {
 	appendMatrixConflict,
@@ -11,6 +11,7 @@ import {
 	renderTLAFindings,
 	replaceMatrixOutcome,
 	replaceMatrixWhy,
+	resolveRoot,
 	scanMatrix,
 	scanMatrixCases,
 	scanMatrixIdle,
@@ -257,7 +258,7 @@ describe('planted negative controls for matrix checks', () => {
 	})
 })
 
-const PACKAGE_ROOT = join(import.meta.dirname, '..')
+const PACKAGE_ROOT = fileURLToPath(resolveRoot(import.meta))
 
 describe('TLA-ts concurrency models', () => {
 	it('lists every tracked TLA-ts specification 1:1 with TLA_CASES', () => {
