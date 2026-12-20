@@ -34,6 +34,7 @@ export class StudyTaskChild implements StudyTaskChildInterface {
 	#failure: unknown
 	#result: StudyTaskResult | undefined
 	#logs = 0
+	#closed = false
 	#executed = false
 
 	/** Binds one adapter evaluation to its owned route, validated deadline and caller cancellation.
@@ -84,6 +85,7 @@ export class StudyTaskChild implements StudyTaskChildInterface {
 			drainStudyChild(child)
 			const listeners = new AbortController()
 			const timer = setTimeout(() => {
+				if (this.#closed || this.#result !== undefined || this.#failure !== undefined) return
 				this.#failure = new StudyError('FAULT', 'Adapter deadline exceeded', {
 					cause: 'deadline',
 					message: 'Adapter deadline exceeded',
@@ -100,6 +102,7 @@ export class StudyTaskChild implements StudyTaskChildInterface {
 			signal.addEventListener(
 				'abort',
 				() => {
+					if (this.#closed || this.#result !== undefined || this.#failure !== undefined) return
 					this.#failure = signal.reason
 					this.#terminate(child)
 				},
@@ -121,6 +124,8 @@ export class StudyTaskChild implements StudyTaskChildInterface {
 					if (!isStudyDigest(value.instrument) || !isJSONValue(value.value))
 						throw new StudyError('FAULT', 'Adapter response is malformed')
 					this.#result = { instrument: value.instrument, value: value.value }
+					clearTimeout(timer)
+					listeners.abort()
 				} catch (error) {
 					this.#failure = error
 				}
@@ -134,9 +139,12 @@ export class StudyTaskChild implements StudyTaskChildInterface {
 					this.#terminate(child)
 				})
 			child.once('error', (error) => {
-				this.#failure = error
+				if (this.#closed) return
+				this.#failure ??= error
+				this.#terminate(child)
 			})
 			child.once('close', () => {
+				this.#closed = true
 				clearTimeout(timer)
 				listeners.abort()
 				const result = this.#result

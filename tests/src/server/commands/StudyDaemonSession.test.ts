@@ -581,4 +581,47 @@ console.log('captured-server-loaded')`,
 		},
 		180000,
 	)
+
+	it('refuses overlapping unrecorded daemon preparations', async () => {
+		const subject = await buildStudyLibrary(
+			library,
+			resolve('src/server/ollama/StudyOllamaTransport.ts'),
+		)
+		const fixture = await createStudyDaemonFixture(subject, 'unload-hang', true)
+		const executable = createStudyDaemonExecutable(fixture.scratch, 'first')
+		const options = buildStudyDaemonSessionOptions(fixture, executable, 'bytes')
+		const session = new StudyDaemonSession({
+			...options,
+			profile: { ...options.profile, record: undefined },
+		})
+		try {
+			await session.start()
+			const scenario = requireValue(options.scenarios[0])
+			const first = session
+				.prepare(
+					{ id: 'r1-first-small', scenario: scenario.id, arm: 'small', repetition: 0 },
+					options.signal,
+				)
+				.then(
+					() => undefined,
+					(error: unknown) => error,
+				)
+			await waitForCondition(
+				'first unrecorded unload entered',
+				() => fixture.scratch.read('daemon-requests.jsonl')?.includes('/api/generate') === true,
+				{ budget: 10000, interval: 20 },
+			)
+			await expect(
+				session.prepare(
+					{ id: 'r1-second-small', scenario: scenario.id, arm: 'small', repetition: 1 },
+					options.signal,
+				),
+			).rejects.toMatchObject({ code: 'FAULT', message: 'Daemon preparations cannot overlap' })
+			await session.stop().catch(() => undefined)
+			await first
+		} finally {
+			await session.stop().catch(() => undefined)
+			await fixture.close()
+		}
+	}, 60000)
 })

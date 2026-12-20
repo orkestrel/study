@@ -21,6 +21,7 @@ export class StudyDaemonSession implements StudyDaemonSessionInterface {
 	#daemon: OllamaDaemonInterface | undefined
 	#shutdown: Promise<void> | undefined
 	readonly #trials = new Set<StudyDaemonTrial>()
+	readonly #unloads = new Set<symbol>()
 
 	/** Captures resolved declarations without loading the daemon runtime.
 	 * @param options - The execution profile, scenarios, workspace, and cancellation.
@@ -51,6 +52,7 @@ export class StudyDaemonSession implements StudyDaemonSessionInterface {
 			import('@orkestrel/ollama/server'),
 			readFile(daemon.executable),
 		])
+		this.#options.signal.throwIfAborted()
 		if (this.#shutdown !== undefined) throw new StudyError('FAULT', 'Daemon session has stopped')
 		this.#daemon ??= createOllamaDaemon({
 			executable: { path: daemon.executable, digest: hashStudyBytes(executable) },
@@ -83,11 +85,18 @@ export class StudyDaemonSession implements StudyDaemonSessionInterface {
 		signal.throwIfAborted()
 		const daemon = this.#daemon
 		if (daemon === undefined) throw new StudyError('FAULT', 'Daemon startup is required')
-		if (this.#trials.size !== 0) throw new StudyError('FAULT', 'Daemon preparations cannot overlap')
+		if (this.#trials.size !== 0 || this.#unloads.size !== 0)
+			throw new StudyError('FAULT', 'Daemon preparations cannot overlap')
 		if (destination === undefined) {
 			if (this.#options.profile.record !== undefined)
 				throw new StudyError('CUSTODY', 'Daemon maintenance requires its reserved sidecar')
-			await daemon.unload()
+			const unload = Symbol('unload')
+			this.#unloads.add(unload)
+			try {
+				await daemon.unload()
+			} finally {
+				this.#unloads.delete(unload)
+			}
 			return undefined
 		}
 		const declaration = destination.declaration
@@ -135,8 +144,7 @@ export class StudyDaemonSession implements StudyDaemonSessionInterface {
 		daemon.emitter.on('error', (error) => {
 			faults.push(error)
 		})
-		const confirmed = await daemon.stop()
-		await daemon.destroy()
+		const confirmed = await daemon.stop().finally(() => daemon.destroy())
 		// Ollama reports its stop-time executable re-hash as `digest` and an unconfirmed tree stop as `cleanup`; only the second refuses.
 		if (
 			!confirmed &&

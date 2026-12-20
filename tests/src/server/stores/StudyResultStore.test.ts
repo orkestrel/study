@@ -883,4 +883,85 @@ describe('StudyResultStore', () => {
 			scratch.destroy()
 		}
 	})
+
+	it('refuses ready state and subsequent writes once close interrupts create', async () => {
+		const scratch = createScratch()
+		try {
+			const manifest = buildCompactCustodyManifest()
+			const directory = join(scratch.path, 'close-create')
+			const trial0 = requireValue(manifest.schedule[0])
+			const store = new StudyResultStore({ directory, manifest })
+			const creating = store.create()
+			const closing = store.close()
+			await Promise.allSettled([creating, closing])
+			await expect(creating).rejects.toMatchObject({ code: 'CUSTODY' })
+			await expect(store.start(trial0)).rejects.toMatchObject({ code: 'CUSTODY' })
+			expect(readdirSync(scratch.path).includes('close-create.lock')).toBe(false)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('refuses ready state once close interrupts resume', async () => {
+		const scratch = createScratch()
+		try {
+			const manifest = buildCompactCustodyManifest()
+			const directory = join(scratch.path, 'close-resume')
+			const trial0 = requireValue(manifest.schedule[0])
+			const initial = new StudyResultStore({ directory, manifest })
+			await initial.create()
+			await initial.close()
+			const store = new StudyResultStore({ directory, manifest })
+			const resuming = store.resume()
+			const closing = store.close()
+			await Promise.allSettled([resuming, closing])
+			await expect(resuming).rejects.toMatchObject({ code: 'CUSTODY' })
+			await expect(store.start(trial0)).rejects.toMatchObject({ code: 'CUSTODY' })
+			expect(readdirSync(scratch.path).includes('close-resume.lock')).toBe(false)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('refuses start, finish, and seal once close releases a ready store', async () => {
+		const scratch = createScratch()
+		try {
+			const manifest = buildCompactCustodyManifest()
+			const directory = join(scratch.path, 'closed-ready')
+			const trial0 = requireValue(manifest.schedule[0])
+			const store = new StudyResultStore({ directory, manifest })
+			await store.create()
+			await store.close()
+			await expect(store.start(trial0)).rejects.toMatchObject({ code: 'CUSTODY' })
+			await expect(store.finish(buildCustodyAttempt(manifest, trial0))).rejects.toMatchObject({
+				code: 'CUSTODY',
+			})
+			await expect(store.seal()).rejects.toMatchObject({ code: 'CUSTODY' })
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('waits for an active seal to finish writing before close releases the lock', async () => {
+		const scratch = createScratch()
+		try {
+			const manifest = buildCompactCustodyManifest()
+			const directory = join(scratch.path, 'close-seal')
+			const store = new StudyResultStore({ directory, manifest })
+			await store.create()
+			for (const trial of manifest.schedule) {
+				const sink = await store.start(trial)
+				await sink.append({ event: 'saved', goal: 'write', value: 'ok' })
+				await store.finish(buildCustodyAttempt(manifest, trial))
+			}
+			const sealing = store.seal()
+			const closing = store.close()
+			await closing
+			expect((await readStudyResult(directory)).status).toBe('sealed')
+			await expect(sealing).resolves.toMatchObject({ result: manifest.id })
+			expect(readdirSync(scratch.path).includes('close-seal.lock')).toBe(false)
+		} finally {
+			scratch.destroy()
+		}
+	})
 })

@@ -412,4 +412,59 @@ describe('StudyOllamaKeyedReplay', () => {
 			replay.fetch('agent', `${URL_ORIGIN}/api/tags`, { method: 'GET' }),
 		).rejects.toThrow('closed')
 	})
+
+	it('refuses a live response that resolves after close', async () => {
+		const history = buildStudyExchangeHistory()
+		const entered = Promise.withResolvers<void>()
+		const gate = Promise.withResolvers<void>()
+		const replay = new StudyOllamaKeyedReplay({
+			histories: [history],
+			roles: ['judge'],
+			url: URL_ORIGIN,
+			signal: new AbortController().signal,
+			fetch: async () => {
+				entered.resolve()
+				await gate.promise
+				return new Response('late-live')
+			},
+		})
+		try {
+			const live = replay.fetch('agent', `${URL_ORIGIN}/api/tags`, { method: 'GET' })
+			await entered.promise
+			const closing = replay.close()
+			gate.resolve()
+			await expect(live).rejects.toMatchObject({
+				code: 'FAULT',
+				message: expect.stringMatching(/closed/i),
+			})
+			await closing
+		} finally {
+			gate.resolve()
+			await replay.close()
+		}
+	})
+
+	it('errors a locked recorded response reader on close', async () => {
+		const history = buildStudyExchangeHistory()
+		const { attempt } = requireValue(
+			history.exchanges.find((pair) => pair.attempt.stage === 'execution'),
+		)
+		const replay = new StudyOllamaKeyedReplay({
+			histories: [history],
+			roles: [attempt.role],
+			url: URL_ORIGIN,
+			signal: new AbortController().signal,
+		})
+		try {
+			const response = await replay.fetch(attempt.role, `${URL_ORIGIN}${attempt.path}`, {
+				method: attempt.method,
+				body: Buffer.from(attempt.body, 'base64').toString(),
+			})
+			const reader = requireValue(response.body).getReader()
+			await replay.close()
+			await expect(reader.read()).rejects.toThrow(/closed/i)
+		} finally {
+			await replay.close()
+		}
+	})
 })

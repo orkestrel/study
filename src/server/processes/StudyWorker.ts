@@ -69,6 +69,8 @@ export class StudyWorker implements StudyWorkerInterface {
 	#artifacts: StudyArtifactLoader | undefined
 	#session: StudySessionInterface | undefined
 	readonly #meters = new Set<StudyRemoteMeter>()
+	readonly #opens = new Set<Promise<unknown>>()
+	readonly #closes = new Set<Promise<void>>()
 	#opened = false
 	#closed = false
 	#duration = 1000
@@ -98,36 +100,65 @@ export class StudyWorker implements StudyWorkerInterface {
 			)
 		} finally {
 			this.#control.fail(createStudyProcessFailure('Study worker disconnected'))
-			if (this.#session !== undefined)
+			if (this.#opens.size > 0)
 				await new StudyDeadline({ duration: this.#duration, label: STUDY_PROCESS_LABEL })
-					.wait(this.#session.close())
+					.wait(Promise.allSettled([...this.#opens]))
 					.catch(() => undefined)
+			const session = this.#session
 			this.#session = undefined
+			await this.#closeSession(session, true)
+			while (this.#closes.size > 0) await Promise.allSettled([...this.#closes])
 			await Promise.allSettled([this.#exchanges?.close(), this.#replay?.close()])
 			this.#channel.close()
 			this.#control.close()
 		}
 	}
 
+	#closeSession(session: StudySessionInterface | undefined, swallow: boolean): Promise<void> {
+		if (session === undefined) return Promise.resolve()
+		const deadline = new StudyDeadline({ duration: this.#duration, label: STUDY_PROCESS_LABEL })
+		const work = swallow
+			? deadline.wait(session.close()).catch(() => undefined)
+			: deadline.wait(session.close())
+		this.#closes.add(work)
+		void work.then(
+			() => this.#closes.delete(work),
+			() => this.#closes.delete(work),
+		)
+		return work
+	}
+
 	async #handle(operation: StudyOperation, value: JSONValue): Promise<JSONValue> {
 		try {
-			if (operation === 'open') return await this.#open(value)
+			if (operation === 'open') {
+				const work = this.#open(value)
+				this.#opens.add(work)
+				try {
+					return await work
+				} finally {
+					this.#opens.delete(work)
+				}
+			}
 			if (operation === 'goal') return await this.#goal(value)
 			if (operation === 'close') {
 				if (this.#closed) throw new StudyError('FAULT', 'Worker cleanup repeated')
 				this.#closed = true
-				if (this.#meters.size !== 0 || this.#control.failure !== undefined)
+				if (
+					this.#meters.size !== 0 ||
+					this.#opens.size !== 0 ||
+					this.#control.failure !== undefined
+				)
 					this.#control.fail({
 						cause: 'interrupted',
 						message: 'Worker cleanup requested',
 						role: undefined,
 						stop: undefined,
 					})
-				if (this.#session !== undefined)
-					await new StudyDeadline({ duration: this.#duration, label: STUDY_PROCESS_LABEL }).wait(
-						this.#session.close(),
-					)
+				while (this.#opens.size > 0) await Promise.allSettled([...this.#opens])
+				const session = this.#session
 				this.#session = undefined
+				await this.#closeSession(session, false)
+				while (this.#closes.size > 0) await Promise.allSettled([...this.#closes])
 				try {
 					this.#replay?.check()
 				} finally {
@@ -335,8 +366,18 @@ export class StudyWorker implements StudyWorkerInterface {
 			...(this.#exchanges === undefined ? {} : { exchanges: this.#exchanges }),
 			...(this.#replay === undefined ? {} : { replay: this.#replay }),
 		})
-		this.#session = await driver.open(value.trial, this.#control.signal, value.seed)
-		if (this.#control.failure !== undefined) throw failureToStudyError(this.#control.failure)
+		if (this.#closed || this.#control.failure !== undefined)
+			throw failureToStudyError(
+				this.#control.failure ?? createStudyProcessFailure('Worker closed before opening'),
+			)
+		const session = await driver.open(value.trial, this.#control.signal, value.seed)
+		if (this.#closed || this.#control.failure !== undefined) {
+			await this.#closeSession(session, true)
+			throw failureToStudyError(
+				this.#control.failure ?? createStudyProcessFailure('Worker closed while opening'),
+			)
+		}
+		this.#session = session
 		return valueToWire({ ...identity, pid: process.pid })
 	}
 

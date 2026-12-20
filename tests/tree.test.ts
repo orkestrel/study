@@ -1,3 +1,6 @@
+import type { TLACase } from '@orkestrel/test'
+import { join } from 'node:path'
+import * as tla from 'tla'
 import {
 	appendMatrixConflict,
 	buildMatrixSubjects,
@@ -5,6 +8,7 @@ import {
 	dropMatrixRow,
 	executeScenarios,
 	filterMatrixDistinct,
+	renderTLAFindings,
 	replaceMatrixOutcome,
 	replaceMatrixWhy,
 	scanMatrix,
@@ -15,7 +19,14 @@ import {
 	scanMatrixTransitions,
 	scanMatrixUnlisted,
 } from '@orkestrel/test'
-import { listMatrices, readMatrix } from '@orkestrel/test/server'
+import {
+	listMatrices,
+	listTLASpecs,
+	readMatrix,
+	readTLASpec,
+	scanTLA,
+	scanTLACitations,
+} from '@orkestrel/test/server'
 import { describe, expect, it } from 'vitest'
 import {
 	STUDY_CUSTODY_TRANSITIONS,
@@ -23,6 +34,8 @@ import {
 	STUDY_MATRIX_SCOPES,
 	STUDY_MATRIX_SPOKEN,
 	STUDY_REQUEST_TRANSITIONS,
+	TLA_CASES,
+	TLA_DIRECTORY,
 	buildCustodyLifecycleScenarios,
 	buildRequestSettlementScenarios,
 	buildStudyCustodyMatrixContext,
@@ -242,4 +255,27 @@ describe('planted negative controls for matrix checks', () => {
 			scanMatrixUnlisted(matrix, 'closed', ['open', 'closed', 'extra']).length,
 		).toBeGreaterThan(0)
 	})
+})
+
+const PACKAGE_ROOT = join(import.meta.dirname, '..')
+
+describe('TLA-ts concurrency models', () => {
+	it('lists every tracked TLA-ts specification 1:1 with TLA_CASES', () => {
+		const names = TLA_CASES.map((entry: TLACase) => entry.name)
+		expect(listTLASpecs(TLA_DIRECTORY)).toStrictEqual(
+			names.toSorted((left, right) => left.localeCompare(right, 'en')),
+		)
+	})
+
+	it.for(TLA_CASES)(
+		'verifies $name TLA-ts model and negative controls',
+		{ timeout: 60_000 },
+		async (entry) => {
+			const source = readTLASpec(TLA_DIRECTORY, entry.name)
+			expect(renderTLAFindings(scanTLACitations(PACKAGE_ROOT, entry, source))).toBe('')
+			const result = await scanTLA(tla, entry, source)
+			expect(renderTLAFindings(result.findings)).toBe('')
+			expect(result.distinct).toBeGreaterThan(0)
+		},
+	)
 })

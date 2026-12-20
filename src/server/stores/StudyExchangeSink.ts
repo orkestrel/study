@@ -75,8 +75,12 @@ export class StudyExchangeSink implements StudyExchangeSinkInterface {
 	 * @returns Completion after synchronized retention; callers await each append before proceeding.
 	 */
 	append(row: StudyExchangeRow): Promise<void> {
+		if (this.#shutdown !== undefined)
+			return Promise.reject(
+				new StudyError('CUSTODY', 'Exchange append requires drained open admission'),
+			)
 		try {
-			if (this.#shutdown !== undefined || this.#writes.size !== 0)
+			if (this.#writes.size !== 0)
 				throw new StudyError('CUSTODY', 'Exchange append requires drained open admission')
 			const text = JSON.stringify(row) + '\n'
 			const owned = parseJSON(text)

@@ -30,7 +30,7 @@ import { describeStudyReplayDifference, splitStudyOllamaChunks } from './helpers
  */
 export class StudyOllamaReplay implements StudyOllamaReplayInterface {
 	readonly #options: StudyOllamaReplayOptions
-	readonly #readers = new Set<ReadableStream<Uint8Array>>()
+	readonly #readers = new Map<ReadableStream<Uint8Array>, AbortController>()
 	readonly #responses = new Set<Promise<Response>>()
 	readonly #served = new WeakSet<Response>()
 	readonly #started = performance.now()
@@ -142,8 +142,18 @@ export class StudyOllamaReplay implements StudyOllamaReplayInterface {
 	 */
 	async close(): Promise<void> {
 		this.#closed = true
-		await Promise.allSettled([...this.#readers].map((reader) => reader.cancel()))
+		const error = new StudyError('FAULT', 'Replay response was closed')
+		const entries = [...this.#readers.entries()]
 		this.#readers.clear()
+		await Promise.allSettled(
+			entries.map(([stream, teardown]) => {
+				if (stream.locked) {
+					teardown.abort(error)
+					return Promise.resolve()
+				}
+				return stream.cancel(error)
+			}),
+		)
 		await Promise.allSettled([...this.#responses])
 	}
 
@@ -162,12 +172,18 @@ export class StudyOllamaReplay implements StudyOllamaReplayInterface {
 						body: new Uint8Array(),
 					}) ?? 'Replay member=none',
 				)
-			return this.#options.fetch(role, input, init)
+			const response = await this.#options.fetch(role, input, init)
+			if (this.#closed) {
+				await response.body?.cancel().catch(() => undefined)
+				throw new StudyError('FAULT', 'Replay was closed during live fetch')
+			}
+			return response
 		}
 		const pair = this.#options.history.exchanges[this.#cursor]
 		const url = new URL(input)
 		const request = new Request(url, init)
 		const body = Buffer.from(await request.arrayBuffer())
+		if (this.#closed) throw new StudyError('FAULT', 'Replay was closed during request read')
 		const reason = describeStudyReplayDifference(pair?.attempt, {
 			ordinal: this.#cursor + 1,
 			path:
@@ -193,8 +209,20 @@ export class StudyOllamaReplay implements StudyOllamaReplayInterface {
 		this.#cursor += 1
 		const bytes = Buffer.from(pair.response.body, 'base64')
 		const source = splitStudyOllamaChunks(bytes, pair.response.chunks).values()
+		const teardown = new AbortController()
+		const listeners = new AbortController()
 		const stream = new ReadableStream<Uint8Array>(
 			{
+				start: (controller) => {
+					teardown.signal.addEventListener(
+						'abort',
+						() => controller.error(teardown.signal.reason),
+						{
+							once: true,
+							signal: listeners.signal,
+						},
+					)
+				},
 				pull: (controller) => {
 					if (this.#options.signal.aborted || init.signal?.aborted || this.#closed) {
 						const error =
@@ -202,24 +230,27 @@ export class StudyOllamaReplay implements StudyOllamaReplayInterface {
 							init.signal?.reason ??
 							new StudyError('FAULT', 'Replay response was closed')
 						this.#fault ??= { error }
+						listeners.abort()
 						this.#readers.delete(stream)
 						controller.error(error)
 						return
 					}
 					const chunk = source.next()
 					if (chunk.done) {
+						listeners.abort()
 						controller.close()
 						this.#readers.delete(stream)
 					} else controller.enqueue(chunk.value)
 				},
 				cancel: () => {
+					listeners.abort()
 					this.#readers.delete(stream)
 					this.#fault ??= { error: new StudyError('FAULT', 'Replay response was abandoned') }
 				},
 			},
 			{ highWaterMark: 0 },
 		)
-		this.#readers.add(stream)
+		this.#readers.set(stream, teardown)
 		const served = new Response(stream, {
 			status: pair.response.status,
 			headers: pair.response.headers

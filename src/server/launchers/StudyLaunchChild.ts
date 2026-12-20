@@ -50,6 +50,7 @@ export class StudyLaunchChild implements StudyLaunchChildInterface {
 	#tailTruncated = false
 	#failure: Error | undefined
 	#expired = false
+	#closed = false
 	#executed = false
 
 	/** Binds one spawned child to its deadline, output route and the launcher's interruption.
@@ -112,9 +113,12 @@ export class StudyLaunchChild implements StudyLaunchChildInterface {
 				this.#writeStderr(chunk, decoder)
 			})
 			child.once('error', (error) => {
+				if (this.#closed) return
 				this.#failure ??= error
+				this.#terminate()
 			})
 			child.once('close', (code) => {
+				this.#closed = true
 				clearTimeout(timer)
 				listeners.abort()
 				if (decoder !== undefined && target !== undefined) {

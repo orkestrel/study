@@ -2,9 +2,10 @@ import { createStudyScratch } from '../../../setupServer.js'
 import { isRunning } from '@orkestrel/test/server'
 import { requireValue } from '@orkestrel/test'
 import { parseJSON } from '@orkestrel/contract'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { waitForCondition, waitForDelay } from '@orkestrel/test'
 import {
 	buildStudyCLI,
 	buildStudyRecordedSessionOptions,
@@ -12,6 +13,7 @@ import {
 	createStudyWorker,
 	readStudySelectionOpens,
 	retainStudyExchangeFixture,
+	writeStudyGatedWorkerConsumer,
 	writeStudySelectionConsumer,
 	STUDY_WORKER_IDENTITIES,
 } from '../../../setupServer.js'
@@ -351,6 +353,200 @@ describe('StudyWorker', () => {
 				{ trial: 'r1-s1-a1', seed: { trial: 'r1-s1-a1', goal: 'g2' } },
 				{ trial: 'r1-s1-a1', seed: null },
 			])
+		} finally {
+			scratch.destroy()
+		}
+	}, 120000)
+
+	it('closes a late driver session when close arrives during open', async () => {
+		const scratch = createStudyConsumer((consumer) =>
+			writeStudySelectionConsumer(consumer, ['small']),
+		)
+		try {
+			const gate = writeStudyGatedWorkerConsumer(scratch, 'open-gate')
+			const entry = await buildStudyCLI(scratch)
+			const declared = parseJSON(requireValue(scratch.read('studies/segments/profiles/local.json')))
+			const source = parseStudyProfile(declared)
+			const profile = resolveStudyProfile(scratch.path, source)
+			const adapter = join(scratch.path, 'studies', 'segments', 'index.ts')
+			const loader = new StudyArtifactLoader({ root: scratch.path, entry, profile, adapter })
+			const selected = await loader.inspect()
+			const worker = createStudyWorker(entry, process.execArgv)
+			const trial = { id: 'r1-s1-a1', scenario: 'first', arm: 'small', repetition: 0 }
+			const payload = valueToWire({
+				entry,
+				root: scratch.path,
+				directory: scratch.ensure('trials'),
+				adapter,
+				driver: 'segments',
+				profile,
+				identity: {
+					...selected,
+					fixtures: 'c'.repeat(64),
+					profile: computeStudyProfileDigest(source),
+				},
+				trial,
+			})
+			try {
+				const opening = worker.channel.request('open', payload)
+				const settledOpen = Promise.allSettled([opening])
+				await Promise.race([
+					waitForCondition('worker entered driver.open', () => existsSync(gate.entered), {
+						budget: 10000,
+						interval: 20,
+					}),
+					opening.then(
+						() => {
+							throw new Error('Worker open completed before entering gate')
+						},
+						(error: unknown) => {
+							throw error
+						},
+					),
+				])
+				const closing = worker.channel.request('close', true)
+				writeFileSync(gate.release, '1')
+				await Promise.allSettled([closing, settledOpen])
+				const openCount = existsSync(gate.closes)
+					? readFileSync(gate.closes, 'utf8').trim().split('\n').filter(Boolean).length
+					: 0
+				expect(openCount).toBe(1)
+			} finally {
+				writeFileSync(gate.release, '1')
+				await worker.close()
+			}
+			const finalCount = existsSync(gate.closes)
+				? readFileSync(gate.closes, 'utf8').trim().split('\n').filter(Boolean).length
+				: 0
+			expect(finalCount).toBe(1)
+		} finally {
+			scratch.destroy()
+		}
+	}, 120000)
+
+	it('closes a driver session once when disconnect races an active close', async () => {
+		const scratch = createStudyConsumer((consumer) =>
+			writeStudySelectionConsumer(consumer, ['small']),
+		)
+		try {
+			const gate = writeStudyGatedWorkerConsumer(scratch, 'close-gate')
+			const entry = await buildStudyCLI(scratch)
+			const declared = parseJSON(requireValue(scratch.read('studies/segments/profiles/local.json')))
+			const source = parseStudyProfile(declared)
+			const profile = resolveStudyProfile(scratch.path, source)
+			const adapter = join(scratch.path, 'studies', 'segments', 'index.ts')
+			const loader = new StudyArtifactLoader({ root: scratch.path, entry, profile, adapter })
+			const selected = await loader.inspect()
+			const worker = createStudyWorker(entry, process.execArgv)
+			const trial = { id: 'r1-s1-a1', scenario: 'first', arm: 'small', repetition: 0 }
+			const payload = valueToWire({
+				entry,
+				root: scratch.path,
+				directory: scratch.ensure('trials'),
+				adapter,
+				driver: 'segments',
+				profile,
+				identity: {
+					...selected,
+					fixtures: 'c'.repeat(64),
+					profile: computeStudyProfileDigest(source),
+				},
+				trial,
+			})
+			try {
+				await worker.channel.request('open', payload)
+				const closing = worker.channel.request('close', true)
+				await waitForCondition('worker entered session.close', () => existsSync(gate.entered), {
+					budget: 10000,
+					interval: 20,
+				})
+				worker.child.disconnect()
+				writeFileSync(gate.release, '1')
+				await Promise.allSettled([closing])
+				await waitForCondition(
+					'disconnected worker exits',
+					() => worker.child.exitCode !== null || worker.child.signalCode !== null,
+					{ budget: 5000, interval: 20 },
+				)
+			} finally {
+				writeFileSync(gate.release, '1')
+				await worker.close()
+			}
+			const count = existsSync(gate.closes)
+				? readFileSync(gate.closes, 'utf8').trim().split('\n').filter(Boolean).length
+				: 0
+			expect(count).toBe(1)
+		} finally {
+			scratch.destroy()
+		}
+	}, 120000)
+
+	it('waits for an active open to close its late session when disconnect arrives during open', async () => {
+		const scratch = createStudyConsumer((consumer) =>
+			writeStudySelectionConsumer(consumer, ['small']),
+		)
+		try {
+			const gate = writeStudyGatedWorkerConsumer(scratch, 'open-gate')
+			const entry = await buildStudyCLI(scratch)
+			const declared = parseJSON(requireValue(scratch.read('studies/segments/profiles/local.json')))
+			const source = parseStudyProfile(declared)
+			const profile = resolveStudyProfile(scratch.path, source)
+			const adapter = join(scratch.path, 'studies', 'segments', 'index.ts')
+			const loader = new StudyArtifactLoader({ root: scratch.path, entry, profile, adapter })
+			const selected = await loader.inspect()
+			const worker = createStudyWorker(entry, process.execArgv)
+			const trial = { id: 'r1-s1-a1', scenario: 'first', arm: 'small', repetition: 0 }
+			const payload = valueToWire({
+				entry,
+				root: scratch.path,
+				directory: scratch.ensure('trials'),
+				adapter,
+				driver: 'segments',
+				profile,
+				identity: {
+					...selected,
+					fixtures: 'c'.repeat(64),
+					profile: computeStudyProfileDigest(source),
+				},
+				trial,
+			})
+			try {
+				const opening = worker.channel.request('open', payload)
+				const settledOpen = Promise.allSettled([opening])
+				await Promise.race([
+					waitForCondition('worker entered driver.open', () => existsSync(gate.entered), {
+						budget: 10000,
+						interval: 20,
+					}),
+					opening.then(
+						() => {
+							throw new Error('Worker open completed before entering gate')
+						},
+						(error: unknown) => {
+							throw error
+						},
+					),
+				])
+				worker.child.disconnect()
+				// Bounded absence window confirming the worker stays alive while driver.open() is still gated.
+				await waitForDelay(150)
+				expect(worker.child.exitCode).toBeNull()
+				expect(worker.child.signalCode).toBeNull()
+				writeFileSync(gate.release, '1')
+				await settledOpen
+				await waitForCondition(
+					'disconnected worker exits after open cleanup',
+					() => worker.child.exitCode !== null || worker.child.signalCode !== null,
+					{ budget: 5000, interval: 20 },
+				)
+			} finally {
+				writeFileSync(gate.release, '1')
+				await worker.close()
+			}
+			const count = existsSync(gate.closes)
+				? readFileSync(gate.closes, 'utf8').trim().split('\n').filter(Boolean).length
+				: 0
+			expect(count).toBe(1)
 		} finally {
 			scratch.destroy()
 		}

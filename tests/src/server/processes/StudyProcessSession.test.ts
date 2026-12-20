@@ -15,6 +15,7 @@ import {
 	buildStudyRecordedSessionOptions,
 	writeStudyPreparationPeer,
 	readStudyOrphan,
+	readStudyPid,
 	releaseStudyPid,
 	writeStudyOrphan,
 } from '../../../setupServer.js'
@@ -207,6 +208,61 @@ process.on('message', frame => {
 			expect(performance.now() - started).toBeLessThan(STUDY_DRAIN_DURATION)
 		} finally {
 			controller.abort()
+			await session.close().catch(() => undefined)
+			scratch.destroy()
+		}
+	}, 15000)
+
+	it('refuses startup without spawning a worker when close interrupts mkdtemp', async () => {
+		const scratch = createScratch()
+		const session = new StudyProcessSession(
+			buildStudyRecordedSessionOptions(
+				scratch,
+				writeStudyPreparationPeer(scratch),
+				new AbortController().signal,
+			),
+		)
+		try {
+			const starting = session.start()
+			const closing = session.close()
+			await Promise.allSettled([starting, closing])
+			await expect(starting).rejects.toMatchObject({
+				code: 'FAULT',
+				message: 'Study process closed during startup',
+			})
+			expect(scratch.has('worker-opening.json')).toBe(false)
+			expect(scratch.names('trials')).toEqual([])
+		} finally {
+			await session.close().catch(() => undefined)
+			scratch.destroy()
+		}
+	}, 15000)
+
+	it('terminates the spawned worker on readiness identity mismatch before caller close', async () => {
+		const scratch = createScratch()
+		const entry = scratch.write(
+			'mismatch.cjs',
+			`const fs = require('node:fs'), path = require('node:path')
+fs.writeFileSync(path.join(__dirname, 'mismatch.pid'), String(process.pid))
+process.on('message', frame => {
+	if (frame.operation === 'open') process.send({id:frame.id,operation:'reply',value:{pid:process.pid+1,...frame.value.identity}})
+})`,
+		)
+		const session = new StudyProcessSession(
+			buildStudySessionOptions(scratch, entry, new AbortController().signal),
+		)
+		try {
+			await expect(session.start()).rejects.toMatchObject({
+				code: 'FAULT',
+				message: 'Worker readiness identity differs',
+			})
+			const pid = requireValue(readStudyPid(scratch, 'mismatch.pid'))
+			await waitForCondition('mismatched worker exits', () => !isRunning(pid), {
+				budget: 3000,
+				interval: 20,
+			})
+		} finally {
+			await releaseStudyPid(readStudyPid(scratch, 'mismatch.pid'))
 			await session.close().catch(() => undefined)
 			scratch.destroy()
 		}

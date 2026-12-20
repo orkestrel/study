@@ -43,10 +43,15 @@ export class StudyDaemonTrial implements StudyDaemonTrialInterface {
 	async execute(daemon: OllamaDaemonInterface): Promise<StudyExchangeDestination> {
 		if (this.#sink !== undefined) throw new StudyError('FAULT', 'Daemon preparation cannot repeat')
 		const file = await open(this.#options.destination.path, 'wx')
-		this.#sink = new StudyExchangeSink({
-			file,
-			record: this.#options.destination.declaration.record,
-		})
+		try {
+			this.#sink = new StudyExchangeSink({
+				file,
+				record: this.#options.destination.declaration.record,
+			})
+		} catch (error) {
+			await file.close()
+			throw error
+		}
 		try {
 			await this.#sink.append(this.#options.destination.declaration)
 			await daemon.unload()

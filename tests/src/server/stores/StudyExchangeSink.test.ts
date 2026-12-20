@@ -142,4 +142,30 @@ describe('StudyExchangeSink', () => {
 			scratch.destroy()
 		}
 	})
+
+	it('leaves close unpoisoned when a late append arrives after close started draining', async () => {
+		const scratch = createScratch()
+		const rows = buildStudyExchangeRows()
+		const declaration = rows[0]
+		const attempt = rows[1]
+		if (declaration?.phase !== 'declaration' || attempt?.phase !== 'attempt')
+			throw new Error('Missing fixture row')
+		const sink = new stores.StudyExchangeSink({
+			file: await open(join(scratch.path, 'exchanges.jsonl'), 'wx'),
+			record: { bytes: 32768, calls: 256, duration: 15000 },
+		})
+		try {
+			await sink.append(declaration)
+			const writing = sink.append(attempt)
+			const closing = sink.close()
+			await expect(sink.append({ phase: 'complete', count: 1 })).rejects.toMatchObject({
+				code: 'CUSTODY',
+			})
+			await expect(writing).resolves.toBeUndefined()
+			await expect(closing).resolves.toBeUndefined()
+		} finally {
+			await sink.close().catch(() => undefined)
+			scratch.destroy()
+		}
+	})
 })

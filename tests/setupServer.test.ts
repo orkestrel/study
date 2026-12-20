@@ -203,6 +203,10 @@ import {
 	buildRequestSettlementScenarios,
 	observeKeyedReplayCase,
 	observeKeyedReplayCases,
+	GatedAdmitMeter,
+	TLA_CASES,
+	TLA_DIRECTORY,
+	writeStudyGatedWorkerConsumer,
 } from './setupServer.js'
 import { readStudyResult, readStudyExchanges } from '../src/server/stores/helpers.js'
 import { validateStudyCaptureDeclaration, valueToWire } from '../src/server/processes/helpers.js'
@@ -1987,6 +1991,54 @@ describe('study artifact, channel, progress, label, keyed replay, and mutation h
 				declared: true,
 				imports: ['dist/src/nested/bridge.mjs', 'dist/src/server/index.cjs'],
 			})
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('exports deeply frozen TLA-ts cases pointing at the tracked specification directory', () => {
+		expect(existsSync(TLA_DIRECTORY)).toBe(true)
+		expect(Object.isFrozen(TLA_CASES)).toBe(true)
+		expect(TLA_CASES.map((entry) => entry.name)).toEqual([
+			'exchangeSinkShutdown',
+			'ollamaTransportAdmitClose',
+			'processSessionLifecycle',
+			'resultStoreCustody',
+			'workerOpenClose',
+		])
+		for (const entry of TLA_CASES) {
+			expect(Object.isFrozen(entry)).toBe(true)
+			expect(Object.isFrozen(entry.subjects)).toBe(true)
+			expect(Object.isFrozen(entry.invariants)).toBe(true)
+			expect(Object.isFrozen(entry.controls)).toBe(true)
+			for (const control of entry.controls) expect(Object.isFrozen(control)).toBe(true)
+		}
+	})
+
+	it('gates admission behind GatedAdmitMeter and writes gated worker consumers', async () => {
+		const goal = createOllamaContext()
+		const gated = new GatedAdmitMeter(goal.context.meter)
+		try {
+			expect(gated.signal).toBe(goal.context.meter.signal)
+			expect(gated.usage).toEqual([])
+			const admitting = gated.admit({ role: 'agent', tokens: 1, bytes: 1 })
+			await gated.entered.promise
+			expect(gated.tickets).toHaveLength(0)
+			gated.gate.resolve()
+			const ticket = await admitting
+			expect(gated.tickets).toEqual([ticket])
+			ticket.finish({ role: 'agent', calls: 1, tokens: 1, bytes: 1, duration: 1 })
+		} finally {
+			gated.gate.resolve()
+			goal.close()
+		}
+		const scratch = createScratch()
+		try {
+			const gate = writeStudyGatedWorkerConsumer(scratch, 'open-gate')
+			expect(gate.entered.endsWith('open-gate.entered')).toBe(true)
+			expect(gate.release.endsWith('open-gate.release')).toBe(true)
+			expect(gate.closes.endsWith('open-gate.closes')).toBe(true)
+			expect(scratch.has('studies/segments/index.ts')).toBe(true)
 		} finally {
 			scratch.destroy()
 		}

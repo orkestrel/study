@@ -1,4 +1,11 @@
-import type { StudyRole, StudyStop, StudyTicketInterface, StudyAgentDispatch } from '@src/core'
+import type {
+	StudyAdmissionInterface,
+	StudyAgentDispatch,
+	StudyCharge,
+	StudyRole,
+	StudyStop,
+	StudyTicketInterface,
+} from '@src/core'
 import type { BudgetError } from '@orkestrel/budget'
 import type { JSONValue } from '@orkestrel/contract'
 import type { OllamaMetrics } from '@orkestrel/ollama'
@@ -79,6 +86,7 @@ export class StudyOllamaTransport implements StudyOllamaTransportInterface {
 	readonly #sender: StudyOllamaFetchFunction | undefined
 	#executions: ReadonlyArray<{ readonly goal: string; readonly duration: number }> = []
 	readonly #abort = new AbortController()
+	readonly #admissions = new Set<Promise<unknown>>()
 	readonly #sends = new Set<Promise<StudyOllamaExchange>>()
 	readonly #wires = new Set<StudyOllamaExchange>()
 	readonly #finalizations = new WeakMap<StudyOllamaExchange, Promise<void>>()
@@ -373,6 +381,7 @@ export class StudyOllamaTransport implements StudyOllamaTransportInterface {
 	}
 
 	async #close(): Promise<void> {
+		while (this.#admissions.size > 0) await Promise.allSettled([...this.#admissions])
 		await Promise.all(
 			[...this.#sends].map((send) => send.catch((error: unknown) => this.fail(error))),
 		)
@@ -388,81 +397,26 @@ export class StudyOllamaTransport implements StudyOllamaTransportInterface {
 		if (this.#drainFailure !== undefined) throw this.#drainFailure.error
 	}
 
-	#track(work: Promise<void>): Promise<void> {
-		this.#drains.add(work)
-		void work.then(
-			() => this.#drains.delete(work),
-			(error: unknown) => {
-				this.#drainFailure ??= { error }
-				this.#drains.delete(work)
-			},
-		)
-		return work
-	}
-
-	#finalize(wire: StudyOllamaExchange, work: () => Promise<void>): Promise<void> {
-		const entry = this.#finalizations.get(wire)
-		if (entry !== undefined) return entry
-		// Publish ownership before ticket settlement can synchronously abort another pull.
-		const finalization = Promise.resolve().then(work)
-		this.#finalizations.set(wire, finalization)
-		return this.#track(finalization)
-	}
-
-	async #request(
-		slot: symbol,
+	async #admitSend(
+		meter: StudyAdmissionInterface,
+		charge: StudyCharge,
 		role: StudyRole,
 		goal: StudyOllamaGoal,
 		request: StudyOllamaRequest,
 		snapshot: StudyOllamaSnapshot,
-	): Promise<Response> {
+		metadata: boolean,
+		slot: symbol,
+		limit: { readonly duration: number; readonly bytes: number },
+	): Promise<{ readonly send: Promise<StudyOllamaExchange> }> {
 		const activity = goal.activity
 		const init = snapshot.init
-		const metadata = role === 'metadata'
-		const available =
-			this.#options.metadata.bytes -
-			this.#metadataMeter.usage.reduce(
-				(total, usage) => total + (usage.bytes ?? this.#options.metadata.bytes),
-				0,
-			)
-		const balance = this.#metadataBalance
-		if (metadata && balance <= 0)
-			throw new StudyError('DEADLINE', 'Metadata duration allowance exhausted', {
-				cause: 'deadline',
-				message: 'Metadata duration allowance exhausted',
-				role,
-				stop: {
-					layer: 'scope',
-					id: 'Metadata duration',
-					max: this.#options.metadata.duration,
-					consumed: this.#options.metadata.duration - balance,
-				},
-			})
-		const limit = {
-			duration: metadata
-				? Math.min(this.#options.limit.duration, Math.ceil(balance))
-				: this.#options.limit.duration,
-			bytes: metadata ? Math.min(this.#options.limit.bytes, available) : this.#options.limit.bytes,
+		const ticket = await meter.admit(charge)
+		if (this.#shutdown !== undefined || this.#abort.signal.aborted) {
+			const reason = this.#abort.signal.reason ?? new StudyError('FAULT', 'Ollama transport closed')
+			if (!ticket.settled && !ticket.signal.aborted)
+				ticket.fail({ ...readStudyFailure(reason), role })
+			throw reason
 		}
-		if (request.bytes >= limit.bytes) {
-			const message = 'Encoded request consumes the response byte allowance'
-			const stop: StudyStop = {
-				layer: 'scope',
-				id: 'Wire bytes',
-				max: limit.bytes,
-				consumed: request.bytes,
-			}
-			await this.#stop(activity, request, stop)
-			throw new StudyError('CAPACITY', message, { cause: 'capacity', message, role, stop })
-		}
-		const ticket = await (metadata ? this.#metadataMeter : activity.context.meter).admit({
-			role,
-			tokens:
-				role === 'metadata'
-					? 0
-					: (request.tokens ?? this.#options.room.context - this.#options.room.safety),
-			bytes: limit.bytes,
-		})
 		const id = this.#options.exchanges?.next ?? ++this.#count
 		const started = performance.now()
 		const signal = AbortSignal.any([
@@ -512,6 +466,97 @@ export class StudyOllamaTransport implements StudyOllamaTransportInterface {
 			limit.bytes,
 		)
 		this.#sends.add(send)
+		return { send }
+	}
+
+	#track(work: Promise<void>): Promise<void> {
+		this.#drains.add(work)
+		void work.then(
+			() => this.#drains.delete(work),
+			(error: unknown) => {
+				this.#drainFailure ??= { error }
+				this.#drains.delete(work)
+			},
+		)
+		return work
+	}
+
+	#finalize(wire: StudyOllamaExchange, work: () => Promise<void>): Promise<void> {
+		const entry = this.#finalizations.get(wire)
+		if (entry !== undefined) return entry
+		// Publish ownership before ticket settlement can synchronously abort another pull.
+		const finalization = Promise.resolve().then(work)
+		this.#finalizations.set(wire, finalization)
+		return this.#track(finalization)
+	}
+
+	async #request(
+		slot: symbol,
+		role: StudyRole,
+		goal: StudyOllamaGoal,
+		request: StudyOllamaRequest,
+		snapshot: StudyOllamaSnapshot,
+	): Promise<Response> {
+		const activity = goal.activity
+		const metadata = role === 'metadata'
+		const available =
+			this.#options.metadata.bytes -
+			this.#metadataMeter.usage.reduce(
+				(total, usage) => total + (usage.bytes ?? this.#options.metadata.bytes),
+				0,
+			)
+		const balance = this.#metadataBalance
+		if (metadata && balance <= 0)
+			throw new StudyError('DEADLINE', 'Metadata duration allowance exhausted', {
+				cause: 'deadline',
+				message: 'Metadata duration allowance exhausted',
+				role,
+				stop: {
+					layer: 'scope',
+					id: 'Metadata duration',
+					max: this.#options.metadata.duration,
+					consumed: this.#options.metadata.duration - balance,
+				},
+			})
+		const limit = {
+			duration: metadata
+				? Math.min(this.#options.limit.duration, Math.ceil(balance))
+				: this.#options.limit.duration,
+			bytes: metadata ? Math.min(this.#options.limit.bytes, available) : this.#options.limit.bytes,
+		}
+		if (request.bytes >= limit.bytes) {
+			const message = 'Encoded request consumes the response byte allowance'
+			const stop: StudyStop = {
+				layer: 'scope',
+				id: 'Wire bytes',
+				max: limit.bytes,
+				consumed: request.bytes,
+			}
+			await this.#stop(activity, request, stop)
+			throw new StudyError('CAPACITY', message, { cause: 'capacity', message, role, stop })
+		}
+		const meter = metadata ? this.#metadataMeter : activity.context.meter
+		const charge: StudyCharge = {
+			role,
+			tokens:
+				role === 'metadata'
+					? 0
+					: (request.tokens ?? this.#options.room.context - this.#options.room.safety),
+			bytes: limit.bytes,
+		}
+		const admitting = this.#admitSend(
+			meter,
+			charge,
+			role,
+			goal,
+			request,
+			snapshot,
+			metadata,
+			slot,
+			limit,
+		)
+		this.#admissions.add(admitting)
+		const { send } = await admitting.finally(() => this.#admissions.delete(admitting))
 		const wire = await send.finally(() => this.#sends.delete(send))
 		if (wire.status < 200 || wire.status > 299) return await this.#refuse(wire)
 		return new Response(

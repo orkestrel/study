@@ -18,7 +18,7 @@ import {
 } from '@src/core'
 import { isNumber, isRecord, pickDefined } from '@orkestrel/contract'
 import { execFile, fork } from 'node:child_process'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { STUDY_LOG_BYTES, STUDY_PROCESS_LABEL, STUDY_WORKER_OPERATION } from './constants.js'
 import {
@@ -102,7 +102,14 @@ export class StudyProcessSession implements StudyProcessSessionInterface {
 				this.#options.trial,
 			)
 		const directory = await mkdtemp(join(this.#options.directory, 'trial-'))
-		if (this.#control.failure !== undefined) throw failureToStudyError(this.#control.failure)
+		if (this.#shutdown !== undefined) {
+			await rm(directory, { recursive: true, force: true }).catch(() => undefined)
+			throw new StudyError('FAULT', 'Study process closed during startup')
+		}
+		if (this.#control.failure !== undefined) {
+			await rm(directory, { recursive: true, force: true }).catch(() => undefined)
+			throw failureToStudyError(this.#control.failure)
+		}
 		const child = fork(this.#options.entry, [STUDY_WORKER_OPERATION], {
 			cwd: this.#options.root,
 			execArgv: [...process.execArgv],
@@ -112,68 +119,79 @@ export class StudyProcessSession implements StudyProcessSessionInterface {
 			detached: process.platform !== 'win32',
 		})
 		drainStudyChild(child)
-		this.#child = child
-		this.#deadline = setTimeout(() => {
-			this.#control.fail({
-				cause: 'deadline',
-				message: 'Trial native deadline exceeded',
-				role: undefined,
-				// The session holds no start time, so the timer firing proves only that the elapsed time reached the limit.
-				stop: {
-					layer: 'scope',
-					id: 'Trial duration',
-					max: this.#options.profile.bounds.trial.duration,
-					consumed: undefined,
+		try {
+			this.#child = child
+			this.#deadline = setTimeout(() => {
+				this.#control.fail({
+					cause: 'deadline',
+					message: 'Trial native deadline exceeded',
+					role: undefined,
+					// The session holds no start time, so the timer firing proves only that the elapsed time reached the limit.
+					stop: {
+						layer: 'scope',
+						id: 'Trial duration',
+						max: this.#options.profile.bounds.trial.duration,
+						consumed: undefined,
+					},
+				})
+				void this.#terminate().catch((error: unknown) =>
+					this.#control.fail(readStudyFailure(error)),
+				)
+			}, this.#options.profile.bounds.trial.duration)
+			this.#exit = new Promise<void>((resolve) => child.once('close', () => resolve()))
+			this.#channel = new StudyChannel({
+				endpoint: child,
+				handle: (operation, value) =>
+					this.#handle(operation, value).catch((error: unknown) => {
+						this.#control.fail(readStudyFailure(error))
+						throw error
+					}),
+				abort: () => {
+					throw new StudyError('FAULT', 'Worker cannot cancel parent authority')
 				},
+				progress: (value) => this.#progress(value),
 			})
-			void this.#terminate().catch((error: unknown) => this.#control.fail(readStudyFailure(error)))
-		}, this.#options.profile.bounds.trial.duration)
-		this.#exit = new Promise<void>((resolve) => child.once('close', () => resolve()))
-		this.#channel = new StudyChannel({
-			endpoint: child,
-			handle: (operation, value) =>
-				this.#handle(operation, value).catch((error: unknown) => {
-					this.#control.fail(readStudyFailure(error))
-					throw error
-				}),
-			abort: () => {
-				throw new StudyError('FAULT', 'Worker cannot cancel parent authority')
-			},
-			progress: (value) => this.#progress(value),
-		})
-		this.#channel.signal.addEventListener(
-			'abort',
-			() => this.#control.fail(readStudyFailure(this.#channel?.signal.reason)),
-			{ once: true, signal: this.#listeners.signal },
-		)
-		this.#control.signal.addEventListener(
-			'abort',
-			() => this.#channel?.abort(valueToWire({ failure: this.#control.failure })),
-			{ once: true, signal: this.#listeners.signal },
-		)
-		child.stdout?.on('data', (value: Buffer) => this.#readLog(value))
-		child.stderr?.on('data', (value: Buffer) => this.#readLog(value))
-		const ready = await this.#control.wait(
-			new StudyDeadline({
-				duration: this.#options.profile.bounds.trial.duration,
-				label: STUDY_PROCESS_LABEL,
-			}).wait(
-				this.#channel.request(
-					'open',
-					valueToWire({ ...this.#options, signal: undefined, directory }),
+			this.#channel.signal.addEventListener(
+				'abort',
+				() => this.#control.fail(readStudyFailure(this.#channel?.signal.reason)),
+				{ once: true, signal: this.#listeners.signal },
+			)
+			this.#control.signal.addEventListener(
+				'abort',
+				() => this.#channel?.abort(valueToWire({ failure: this.#control.failure })),
+				{ once: true, signal: this.#listeners.signal },
+			)
+			child.stdout?.on('data', (value: Buffer) => this.#readLog(value))
+			child.stderr?.on('data', (value: Buffer) => this.#readLog(value))
+			const ready = await this.#control.wait(
+				new StudyDeadline({
+					duration: this.#options.profile.bounds.trial.duration,
+					label: STUDY_PROCESS_LABEL,
+				}).wait(
+					this.#channel.request(
+						'open',
+						valueToWire({ ...this.#options, signal: undefined, directory }),
+					),
 				),
-			),
-		)
-		if (
-			!isRecord(ready) ||
-			ready.pid !== child.pid ||
-			ready.agent !== this.#options.identity.agent ||
-			ready.runtime !== this.#options.identity.runtime ||
-			ready.content !== this.#options.identity.content ||
-			ready.subject !== this.#options.identity.subject ||
-			ready.instrument !== this.#options.identity.instrument
-		)
-			throw new StudyError('FAULT', 'Worker readiness identity differs')
+			)
+			if (
+				!isRecord(ready) ||
+				ready.pid !== child.pid ||
+				ready.agent !== this.#options.identity.agent ||
+				ready.runtime !== this.#options.identity.runtime ||
+				ready.content !== this.#options.identity.content ||
+				ready.subject !== this.#options.identity.subject ||
+				ready.instrument !== this.#options.identity.instrument
+			)
+				throw new StudyError('FAULT', 'Worker readiness identity differs')
+		} catch (error) {
+			this.#control.fail(readStudyFailure(error))
+			this.#listeners.abort()
+			this.#channel?.close(error)
+			await this.#terminate().catch(() => undefined)
+			this.#control.close()
+			throw error
+		}
 	}
 
 	/** Runs one ordered goal through parent-authorized requests and acknowledged evidence.

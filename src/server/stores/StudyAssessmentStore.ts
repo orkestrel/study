@@ -15,7 +15,8 @@ import {
 	isStudyDigest,
 } from '@src/core'
 import { canonicalStringify } from '@orkestrel/contract'
-import { lstat, mkdir, readdir } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { decodeStudyJSON, encodeStudyJSON, hashStudyBytes, matchesSystemError } from '../helpers.js'
 import { STUDY_CUSTODY_BYTES } from './constants.js'
@@ -240,10 +241,14 @@ export class StudyAssessmentStore implements StudyAssessmentStoreInterface {
 		}
 		await checkStudyDirectory(this.#grades)
 		const directory = join(this.#grades, id)
-		try {
-			await mkdir(directory)
-		} catch (error) {
-			if (!matchesSystemError(error, 'EEXIST')) throw error
+		const exists = await lstat(directory).then(
+			() => true,
+			(error: unknown) => {
+				if (matchesSystemError(error, 'ENOENT')) return false
+				throw error
+			},
+		)
+		if (exists) {
 			const copy = await this.#read(id)
 			if (
 				copy === undefined ||
@@ -255,20 +260,43 @@ export class StudyAssessmentStore implements StudyAssessmentStoreInterface {
 				throw new StudyError('CUSTODY', 'Existing grading version is incompatible')
 			return id
 		}
-		await writeStudyBytes(join(directory, `${this.#rubricDigest}.rubric.json`), this.#rubricBytes)
-		if (this.#packet !== undefined && assessment.packet !== undefined) {
-			await writeStudyBytes(
-				join(directory, `${assessment.packet}.packet.json`),
-				this.#packet.content,
+		const staging = join(this.#grades, `.${id}-${randomUUID()}.tmp`)
+		await mkdir(staging)
+		try {
+			await writeStudyBytes(join(staging, `${this.#rubricDigest}.rubric.json`), this.#rubricBytes)
+			if (this.#packet !== undefined && assessment.packet !== undefined) {
+				await writeStudyBytes(
+					join(staging, `${assessment.packet}.packet.json`),
+					this.#packet.content,
+				)
+				await writeStudyBytes(
+					join(staging, `${assessment.packet}.mapping.json`),
+					this.#packet.legend,
+				)
+			}
+			if (this.#labelsBytes !== undefined && this.#labelsDigest !== undefined)
+				await writeStudyBytes(join(staging, `${this.#labelsDigest}.labels.json`), this.#labelsBytes)
+			await writeStudyBytes(join(staging, 'grading.json'), bytes)
+			await rename(staging, directory)
+		} catch (error) {
+			await rm(staging, { recursive: true, force: true }).catch(() => undefined)
+			if (
+				!matchesSystemError(error, 'EEXIST') &&
+				!matchesSystemError(error, 'ENOTEMPTY') &&
+				!matchesSystemError(error, 'EPERM')
 			)
-			await writeStudyBytes(
-				join(directory, `${assessment.packet}.mapping.json`),
-				this.#packet.legend,
+				throw error
+			const copy = await this.#read(id)
+			if (copy === undefined) throw error
+			if (
+				canonicalStringify(copy) !== canonicalStringify(assessment) ||
+				hashStudyBytes(
+					await readStudyBytes(join(directory, 'grading.json'), STUDY_CUSTODY_BYTES),
+				) !== id
 			)
+				throw new StudyError('CUSTODY', 'Existing grading version is incompatible')
+			return id
 		}
-		if (this.#labelsBytes !== undefined && this.#labelsDigest !== undefined)
-			await writeStudyBytes(join(directory, `${this.#labelsDigest}.labels.json`), this.#labelsBytes)
-		await writeStudyBytes(join(directory, 'grading.json'), bytes)
 		await this.#read(id)
 		return id
 	}

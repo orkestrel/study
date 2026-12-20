@@ -8,14 +8,17 @@ import type {
 	MatrixTransitionOptions,
 	RecorderInterface,
 	StateScenario,
+	TLACase,
 } from '@orkestrel/test'
 import type { ScratchInterface } from '@orkestrel/test/server'
 import type { ChildProcess } from 'node:child_process'
 import type { FileHandle } from 'node:fs/promises'
 import type {
+	StudyAdmissionInterface,
 	StudyAssessment,
 	StudyAttempt,
 	StudyCause,
+	StudyCharge,
 	StudyContext,
 	StudyCriterion,
 	StudyEvidence,
@@ -28,6 +31,7 @@ import type {
 	StudyRole,
 	StudyRubric,
 	StudySinkInterface,
+	StudyTicketInterface,
 	StudyTrial,
 	StudyUsage,
 } from '../src/core/types.js'
@@ -2486,11 +2490,15 @@ process.send({ ready: true })
 
 /** Opens a direct parent channel to the built worker without driver or session admission.
  * @param entry - The built real Study executable.
+ * @param execArgv - Optional runtime flags passed to the forked worker; defaults to none.
  * @returns The worker, its protocol channel, and release of its recorded tree.
  */
-export function createStudyWorker(entry: string): StudyWorkerFixture {
+export function createStudyWorker(
+	entry: string,
+	execArgv: readonly string[] = [],
+): StudyWorkerFixture {
 	const child = fork(entry, [STUDY_WORKER_OPERATION], {
-		execArgv: [],
+		execArgv: [...execArgv],
 		silent: true,
 		windowsHide: true,
 	})
@@ -6885,6 +6893,162 @@ export function mutateDispatchAxis(
 /** Points to the directory holding Markdown decision and transition matrices. */
 export const STUDY_MATRIX_DIR = resolve('tests/fixtures/matrices')
 
+/** Points to the directory holding bounded TLA-ts concurrency specifications. */
+export const TLA_DIRECTORY = resolve('tests/fixtures/tla')
+
+/** Lists every proved TLA-ts concurrency model in sorted order with pure-deletion controls. */
+export const TLA_CASES: readonly TLACase[] = Object.freeze([
+	Object.freeze({
+		name: 'exchangeSinkShutdown',
+		subjects: Object.freeze(['src/server/stores/StudyExchangeSink.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['postCloseNeverLatchesFault', 'closeDrainsWrite']),
+		states: 15,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'postCloseNeverLatchesFault',
+				from: "export function appendRow(validity: 'valid' | 'invalid'): void {\n\tif (state.phase !== 'open') return",
+				to: "export function appendRow(validity: 'valid' | 'invalid'): void {",
+			}),
+			Object.freeze({
+				target: 'closeDrainsWrite',
+				from: '\tif (state.writeActive) return\n',
+				to: '',
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'ollamaTransportAdmitClose',
+		subjects: Object.freeze(['src/server/ollama/StudyOllamaTransport.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'closeDrainsAdmissions',
+			'closeDrainsSends',
+			'closeLeavesNoOpenTicket',
+			'failedTicketNeverSends',
+		]),
+		states: 18,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'closeDrainsAdmissions',
+				from: "\tif (state.admitPhase === 'admitting') return\n",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'closeDrainsSends',
+				from: '\tif (state.sendActive) return\n',
+				to: '',
+			}),
+			Object.freeze({
+				target: 'closeLeavesNoOpenTicket',
+				from: "\t\tstate.ticketState = 'failed'\n",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'failedTicketNeverSends',
+				from: "\t\tstate.admitPhase = 'settled'\n\t\treturn\n",
+				to: '',
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'processSessionLifecycle',
+		subjects: Object.freeze(['src/server/processes/StudyProcessSession.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'noChildAfterDoneClose',
+			'failedStartLeavesNoChild',
+			'abortedStartLeavesNoTempDir',
+		]),
+		states: 26,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noChildAfterDoneClose',
+				from: "\tif (state.closePhase !== 'open') {\n\t\tstate.tempDir = false\n\t\tstate.startPhase = 'aborted'\n\t\treturn\n\t}\n",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'failedStartLeavesNoChild',
+				from: "if (state.startPhase !== 'forked') return\n\tstate.childAlive = false\n",
+				to: "if (state.startPhase !== 'forked') return\n",
+			}),
+			Object.freeze({
+				target: 'abortedStartLeavesNoTempDir',
+				from: '\t\tstate.tempDir = false\n',
+				to: '',
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'resultStoreCustody',
+		subjects: Object.freeze(['src/server/stores/StudyResultStore.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'activeOpHoldsLock',
+			'closedStoreNeverStarts',
+			'closedStoreNeverSeals',
+		]),
+		states: 26,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'activeOpHoldsLock',
+				from: "\tif (state.op !== 'none') return\n",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'closedStoreNeverStarts',
+				from: "export function beginStart(): void {\n\tif (state.closed || state.phase !== 'ready' || state.op !== 'none') return",
+				to: "export function beginStart(): void {\n\tif (state.phase !== 'ready' || state.op !== 'none') return",
+			}),
+			Object.freeze({
+				target: 'closedStoreNeverSeals',
+				from: "export function beginSeal(): void {\n\tif (state.closed || state.phase !== 'ready' || state.op !== 'none') return",
+				to: "export function beginSeal(): void {\n\tif (state.phase !== 'ready' || state.op !== 'none') return",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'workerOpenClose',
+		subjects: Object.freeze(['src/server/processes/StudyWorker.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'noOwnedSessionDuringClose',
+			'closeWaitsForOpen',
+			'failedOpenClosesSession',
+			'exitWaitsForOpen',
+			'exitWaitsForSessionClose',
+		]),
+		states: 72,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noOwnedSessionDuringClose',
+				from: "\tstate.closePhase = 'closingSession'\n\tif (state.sessionOwned) {\n\t\tstate.sessionOwned = false\n",
+				to: "\tstate.closePhase = 'closingSession'\n\tif (state.sessionOwned) {\n",
+			}),
+			Object.freeze({
+				target: 'closeWaitsForOpen',
+				from: "if (state.closePhase !== 'waitingOpen') return\n\tif (state.openPhase === 'opening') return\n",
+				to: "if (state.closePhase !== 'waitingOpen') return\n",
+			}),
+			Object.freeze({
+				target: 'failedOpenClosesSession',
+				from: "\tif (state.closed || state.disconnected) {\n\t\tstate.sessionClosePhase = 'active'\n",
+				to: '\tif (state.closed || state.disconnected) {\n',
+			}),
+			Object.freeze({
+				target: 'exitWaitsForOpen',
+				from: "if (state.exitState !== 'draining') return\n\tif (state.openPhase === 'opening') return\n",
+				to: "if (state.exitState !== 'draining') return\n",
+			}),
+			Object.freeze({
+				target: 'exitWaitsForSessionClose',
+				from: "if (state.openPhase === 'opening') return\n\tif (state.sessionClosePhase === 'active') return\n",
+				to: "if (state.openPhase === 'opening') return\n",
+			}),
+		]),
+	}),
+])
+
 /** Lists every proved Markdown matrix scope in sorted directory order. */
 export const STUDY_MATRIX_SCOPES = Object.freeze([
 	'custody-lifecycle',
@@ -7792,4 +7956,92 @@ export function readStudyDistributionAgentIsolation(stage: DistributionStage): {
 		.map((full) => relative(stage.installed, full).split(sep).join('/'))
 		.sort()
 	return { declared, imports }
+}
+
+/** Wraps a real admission meter with an explicit entry gate before returning the admitted ticket. */
+export class GatedAdmitMeter implements StudyAdmissionInterface {
+	readonly #inner: StudyAdmissionInterface
+	readonly entered = Promise.withResolvers<void>()
+	readonly gate = Promise.withResolvers<void>()
+	readonly #tickets: StudyTicketInterface[] = []
+
+	/** Creates a gated meter delegating all accounting to the supplied real meter.
+	 * @param inner - Real meter whose ticket is returned once the gate opens.
+	 */
+	constructor(inner: StudyAdmissionInterface) {
+		this.#inner = inner
+	}
+
+	get signal(): AbortSignal {
+		return this.#inner.signal
+	}
+
+	get usage(): readonly StudyUsage[] {
+		return this.#inner.usage
+	}
+
+	get tickets(): readonly StudyTicketInterface[] {
+		return Object.freeze([...this.#tickets])
+	}
+
+	/** Signals entry, waits on the explicit gate, then delegates admission to the wrapped meter.
+	 * @param charge - The prospective request's ceilings.
+	 * @returns The real ticket returned by the wrapped meter.
+	 */
+	async admit(charge: StudyCharge): Promise<StudyTicketInterface> {
+		this.entered.resolve()
+		await this.gate.promise
+		const ticket = await this.#inner.admit(charge)
+		this.#tickets.push(ticket)
+		return ticket
+	}
+}
+
+/** Writes a consumer adapter whose driver gates `open()` or `session.close()` through scratch files and counts closes.
+ * @param scratch - Owned consumer scratch created through `createStudyConsumer`.
+ * @param mode - Selects whether `open()` or `session.close()` parks on a release file.
+ * @returns Absolute paths for the entry marker, release file, and close-count log.
+ */
+export function writeStudyGatedWorkerConsumer(
+	scratch: ScratchInterface,
+	mode: 'open-gate' | 'close-gate',
+): { readonly entered: string; readonly release: string; readonly closes: string } {
+	const entered = join(scratch.path, `${mode}.entered`)
+	const release = join(scratch.path, `${mode}.release`)
+	const closes = join(scratch.path, `${mode}.closes`)
+	scratch.write(
+		'studies/segments/index.ts',
+		`import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
+const waitRelease = async (file) => {
+	while (!existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 10).unref())
+}
+export function createStudyAdapter() {
+	return {
+		validate() {},
+		grade() { return [] },
+		driver() {
+			return {
+				async open() {
+					if (${JSON.stringify(mode)} === 'open-gate') {
+						writeFileSync(${JSON.stringify(entered)}, '1')
+						await waitRelease(${JSON.stringify(release)})
+					}
+					return {
+						async execute() { return { outcome: 'done' } },
+						async close() {
+							appendFileSync(${JSON.stringify(closes)}, '1\\n')
+							if (${JSON.stringify(mode)} === 'close-gate') {
+								writeFileSync(${JSON.stringify(entered)}, '1')
+								await waitRelease(${JSON.stringify(release)})
+							}
+						},
+					}
+				},
+			}
+		},
+	}
+}
+`,
+	)
+	return { entered, release, closes }
 }

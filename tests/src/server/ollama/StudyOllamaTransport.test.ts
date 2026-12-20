@@ -15,6 +15,7 @@ import {
 	requireValue,
 	waitForAbort,
 	waitForCondition,
+	waitForDelay,
 } from '@orkestrel/test'
 import { StudyAgentJudge } from '../../../../src/core/agents/StudyAgentJudge.js'
 import { StudyError, isStudyError } from '../../../../src/core/errors.js'
@@ -56,6 +57,7 @@ import {
 	buildStudyKeyedHistory,
 	createForeignBudgetError,
 	createBudgetLookalike,
+	GatedAdmitMeter,
 	STUDY_TRIAGE_FAILURES,
 	STUDY_TRIAGE_USAGE,
 	STUDY_OLLAMA_CHAT_BODY,
@@ -3875,5 +3877,40 @@ describe('transport replay option', () => {
 			code: 'CONFIG',
 			message: expect.stringContaining('mutually exclusive'),
 		})
+	})
+
+	it('waits for pending async admission on close and fails the late ticket without sending', async () => {
+		const fixture = await createOllamaTransportFixture([
+			{ path: '/api/chat', body: STUDY_OLLAMA_PARTIAL_ROW },
+		])
+		const gated = new GatedAdmitMeter(fixture.goal.context.meter)
+		try {
+			fixture.transport.clear()
+			fixture.transport.prepare({
+				goal: 'admit-close',
+				checkpoint: undefined,
+				context: { ...fixture.goal.context, meter: gated },
+			})
+			const fetched = fixture.transport.fetch('agent', `${fixture.server.url}/api/chat`, {
+				method: 'POST',
+				body: STUDY_OLLAMA_CHAT_BODY,
+			})
+			const outcome = Promise.allSettled([fetched])
+			await gated.entered.promise
+			const closing = fixture.transport.close()
+			// Bounded absence window covering the microtask hop in close() while the admission gate stays held.
+			await waitForDelay(20)
+			expect(await readSettled(closing)).toBe(false)
+			gated.gate.resolve()
+			await expect(closing).resolves.toBeUndefined()
+			const [settled] = await outcome
+			expect(settled?.status).toBe('rejected')
+			expect(fixture.server.requests).toEqual([])
+			expect(gated.tickets.length).toBe(1)
+			expect(gated.tickets[0]?.settled).toBe(true)
+		} finally {
+			gated.gate.resolve()
+			await fixture.close().catch(() => undefined)
+		}
 	})
 })

@@ -214,4 +214,23 @@ describe('StudyLaunchChild', () => {
 		).execute()
 		await expect(overflow).rejects.toThrow('Study command output exceeds the 16 MiB host allowance')
 	}, 20000)
+
+	it('terminates a running child on error without waiting for the deadline', async () => {
+		const child = spawnStudyScript('setTimeout(() => undefined, 15000)')
+		const pid = requireValue(child.pid)
+		try {
+			const launch = new StudyLaunchChild(child, {
+				duration: 10000,
+				forward: { stdout: false, stderr: false },
+				signal: new AbortController().signal,
+			}).execute()
+			const started = performance.now()
+			child.emit('error', new Error('stream-fault'))
+			await expect(launch).rejects.toThrow('stream-fault')
+			expect(performance.now() - started).toBeLessThan(5000)
+			expect(isRunning(pid)).toBe(false)
+		} finally {
+			await releaseStudyPid(pid)
+		}
+	}, 15000)
 })

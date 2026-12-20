@@ -334,4 +334,69 @@ describe('StudyOllamaReplay after its prefix', () => {
 			await replay.close()
 		}
 	})
+
+	it('refuses a live forwarded response that resolves after close', async () => {
+		const history = buildStudyExchangeHistory()
+		const entered = Promise.withResolvers<void>()
+		const gate = Promise.withResolvers<void>()
+		const replay = new ollama.StudyOllamaReplay({
+			history,
+			url: 'http://127.0.0.1:1',
+			prefix: history.exchanges.findIndex(({ attempt }) => attempt.stage === 'execution'),
+			limit: { calls: 20, bytes: 65536, duration: 5000 },
+			signal: new AbortController().signal,
+			fetch: async () => {
+				entered.resolve()
+				await gate.promise
+				return new Response('late-live')
+			},
+		})
+		try {
+			for (const { attempt } of history.exchanges.filter(
+				(pair) => pair.attempt.stage === 'preflight',
+			)) {
+				const response = await replay.fetch(attempt.role, `http://127.0.0.1:1${attempt.path}`, {
+					method: attempt.method,
+					...(attempt.size === 0 ? {} : { body: Buffer.from(attempt.body, 'base64').toString() }),
+				})
+				await response.text()
+			}
+			const live = replay.fetch('judge', 'http://127.0.0.1:1/api/generate', {
+				method: 'POST',
+				body: '{}',
+			})
+			await entered.promise
+			const closing = replay.close()
+			gate.resolve()
+			await expect(live).rejects.toMatchObject({
+				code: 'FAULT',
+				message: expect.stringMatching(/closed/i),
+			})
+			await closing
+		} finally {
+			gate.resolve()
+			await replay.close()
+		}
+	})
+
+	it('errors a locked recorded response reader on close', async () => {
+		const history = buildStudyExchangeHistory()
+		const replay = new ollama.StudyOllamaReplay({
+			history,
+			url: 'http://127.0.0.1:1',
+			prefix: history.exchanges.length,
+			limit: { calls: 20, bytes: 65536, duration: 5000 },
+			signal: new AbortController().signal,
+		})
+		try {
+			const response = await replay.fetch('metadata', 'http://127.0.0.1:1/api/version', {
+				method: 'GET',
+			})
+			const reader = requireValue(response.body).getReader()
+			await replay.close()
+			await expect(reader.read()).rejects.toThrow(/closed/i)
+		} finally {
+			await replay.close()
+		}
+	})
 })

@@ -411,4 +411,41 @@ describe('StudyGradingStore', () => {
 			scratch.destroy()
 		}
 	}, 20000)
+
+	it('publishes identical grading versions atomically across separate stores without staging residue', async () => {
+		const scratch = createScratch()
+		try {
+			const result = await retainStudyFixture(
+				join(scratch.path, 'result'),
+				buildCompactCustodyManifest(),
+			)
+			const rubric = buildStudyRubric()
+			const labels = buildCustodyPacketLabels(result, rubric)
+			const base = buildCustodyAssessment(result, rubric, buildCustodyLabels(result))
+			const packet = buildStudyPacket(result, rubric, base.rubric)
+			if (packet === undefined) throw new Error('Missing packet fixture')
+			const assessment = {
+				...base,
+				labels: hashStudyBytes(encodeStudyJSON(labels)),
+				packet: computeStudyPacketDigest(packet),
+			}
+			const options = {
+				result,
+				rubric: encodeStudyJSON(rubric),
+				labels: encodeStudyJSON(labels),
+				packet,
+			}
+			const first = new StudyAssessmentStore(options)
+			const second = new StudyAssessmentStore(options)
+			const [firstId, secondId] = await Promise.all([
+				first.write(assessment),
+				second.write(assessment),
+			])
+			expect(firstId).toBe(secondId)
+			expect(scratch.names('result/grades')).toEqual([firstId])
+			expect((await first.read(firstId))?.judgments).toEqual(assessment.judgments)
+		} finally {
+			scratch.destroy()
+		}
+	}, 20000)
 })
