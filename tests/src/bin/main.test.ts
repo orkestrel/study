@@ -1705,11 +1705,13 @@ try { parseStudyArguments([]) } catch (error) {
 				const built = pathToFileURL(await buildStudyLibrary(library)).href
 				admitStudyLibrary(scratch, library)
 				const source = scratch.read('studies/files/index.ts') ?? ''
+				// The listener keeps the worker alive until the parent's `close` frame arrives; without it a
+				// parent delayed past the worker's exit reports `write EPIPE` in place of the disconnect.
 				scratch.write(
 					'studies/files/index.ts',
 					`import { StudyError } from ${JSON.stringify(built)}\n${source.replace(
 						'writeFileSync(file, options.subject.prefix+goal.input)',
-						"(()=>{throw new StudyError('CAPACITY', 'Captured capacity')})()",
+						"(()=>{process.on('message', function hold(frame) { if (frame.operation === 'close') process.removeListener('message', hold) }); throw new StudyError('CAPACITY', 'Captured capacity')})()",
 					)}`,
 				)
 				const executed = await install.execute(['execute', 'assessment'])

@@ -75,10 +75,12 @@ describe('StudyTask', () => {
 				const fixture = createStudyTaskFixture(scratch, 'hold', mode === 'deadline' ? 5000 : 30000)
 				const result = fixture.task.execute(request, controller.signal)
 				const settled = Promise.allSettled([result])
-				await waitForCondition('StudyTask child recorded its pid', () => scratch.has(fixture.pid), {
-					budget: 4000,
-					interval: 10,
-				})
+				// The child creates the file before it writes the pid, so the wait reads the parsed pid.
+				await waitForCondition(
+					'StudyTask child recorded its pid',
+					() => readStudyPid(scratch, fixture.pid) !== undefined,
+					{ budget: 4000, interval: 10 },
+				)
 				const recorded = requireValue(readStudyPid(scratch, fixture.pid))
 				for (const reason of mode === 'abort' ? ['caller abort'] : []) controller.abort(reason)
 				const outcomes = await new StudyDeadline({
