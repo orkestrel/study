@@ -112,7 +112,7 @@
 		"@orkestrel/mcp": "^0.0.53",
 		"@orkestrel/probe": "^0.0.40",
 		"@orkestrel/router": "^0.0.32",
-		"@orkestrel/scaffold": "^0.0.174",
+		"@orkestrel/scaffold": "^0.0.175",
 		"@orkestrel/server": "^0.0.38",
 		"@orkestrel/test": "^0.0.67",
 		"@types/node": "^26.6.12",
